@@ -43,7 +43,7 @@ def test_unnamed_sponsor_prompt_asks_for_a_name_only_where_one_can_exist(temp_db
     sponsor_like = _unnamed(temp_db)
     intro = _unnamed(temp_db, category='intro', text=AD2)
     named = _pattern(temp_db, source=SB, podcast_id='show-b')
-    ask = 'No sponsor is on record'
+    ask = '<missing - update if found in text>'
     assert ask in pattern_cleanup._user_prompt(sponsor_like, None)
     assert ask in pattern_cleanup._user_prompt(dict(sponsor_like, category='self_promo'), None)
     assert ask not in pattern_cleanup._user_prompt(intro, None)

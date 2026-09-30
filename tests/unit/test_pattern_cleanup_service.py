@@ -57,15 +57,15 @@ def _iso(dt):
     return dt.strftime(ISO_FORMAT)
 
 
-def _pattern(db, text=LEAD + AD + TAIL, sponsor='Acme', created_by='auto',
-             source='local', podcast_id='show-a', episode_id='ep1', **fields):
+def _pattern(db, text=LEAD + AD + TAIL, sponsor='Acme', category='sponsor', 
+             created_by='auto', source='local', podcast_id='show-a', episode_id='ep1', **fields):
     sponsor_id = None
     if sponsor:
         row = db.get_known_sponsor_by_name(sponsor)
         sponsor_id = row['id'] if row else db.create_known_sponsor(name=sponsor)
     pid = db.create_ad_pattern(scope='podcast', text_template=text, sponsor_id=sponsor_id,
                                podcast_id=podcast_id, created_by=created_by, source=source,
-                               created_from_episode_id=episode_id,
+                               created_from_episode_id=episode_id, category=category,
                                intro_variants=['old intro'], outro_variants=['old outro'])
     if fields:
         db.update_ad_pattern(pid, **fields)
@@ -108,7 +108,7 @@ def test_select_candidates_scope_and_reviewed_hash_skip(temp_db):
     _pattern(temp_db, text='community ' + AD, source='community')
     off = _pattern(temp_db, text='off ' + AD)
     temp_db.update_ad_pattern(off['id'], is_active=0)
-    temp_db.stamp_pattern_cleanup_reviewed(stamped['id'], review_hash(AD2, 'Widgetco'))
+    temp_db.stamp_pattern_cleanup_reviewed(stamped['id'], review_hash(AD2, 'Widgetco', 'sponsor'))
 
     ids = [p['id'] for p in select_candidates(temp_db, force=False, batch_size=10)]
     assert ids == [learned['id']]
@@ -116,7 +116,7 @@ def test_select_candidates_scope_and_reviewed_hash_skip(temp_db):
 
 def test_changed_text_is_selected_again(temp_db):
     p = _pattern(temp_db, text=AD2, sponsor='Widgetco')
-    temp_db.stamp_pattern_cleanup_reviewed(p['id'], review_hash(AD2, 'Widgetco'))
+    temp_db.stamp_pattern_cleanup_reviewed(p['id'], review_hash(AD2, 'Widgetco', 'sponsor'))
     temp_db.update_ad_pattern(p['id'], text_template=AD2 + ' extra words here')
     assert [c['id'] for c in select_candidates(temp_db, force=False, batch_size=10)] == [p['id']]
 
@@ -128,7 +128,7 @@ def test_review_hash_normalizes_whitespace_and_case():
 
 def test_force_clears_stamps_and_selects_all(temp_db):
     a = _pattern(temp_db, text=AD2, sponsor='Widgetco')
-    temp_db.stamp_pattern_cleanup_reviewed(a['id'], review_hash(AD2, 'Widgetco'))
+    temp_db.stamp_pattern_cleanup_reviewed(a['id'], review_hash(AD2, 'Widgetco', 'sponsor'))
     assert select_candidates(temp_db, force=False, batch_size=10) == []
     temp_db.reset_cleanup_force_state()
     ids = [p['id'] for p in select_candidates(temp_db, force=False, batch_size=10)]
@@ -296,7 +296,7 @@ def test_category_only_review_is_validated_and_suggested(temp_db):
     result, calls = _review(p, _reply(category='cross_promo'))
     assert result['action'] == 'keep'
     assert result['category'] == 'cross_promo'
-    assert 'Category on record: sponsor' in calls[0]['prompt']
+    assert '**Category on record**: sponsor' in calls[0]['prompt']
     suggestions = pattern_cleanup._suggestions_for(p, [], result)
     assert [(item['kind'], item['payload']) for item in suggestions] == [
         ('category', {'category': 'cross_promo'}),
@@ -532,9 +532,9 @@ def test_run_cleanup_counts_and_summary(temp_db, live_route):
     assert [(s['pattern_id'], s['kind']) for s in sugg] == [(trim_p['id'], 'trim')]
     assert sugg[0]['before']['text_template'] == trim_p['text_template']
     assert 'source_context' not in sugg[0]['before']
-    assert temp_db.get_ad_pattern_by_id(keep_p['id'])['cleanup_reviewed_hash'] == review_hash(AD2, 'Widgetco')
+    assert temp_db.get_ad_pattern_by_id(keep_p['id'])['cleanup_reviewed_hash'] == review_hash(AD2, 'Widgetco', 'sponsor')
     assert temp_db.get_ad_pattern_by_id(trim_p['id'])['cleanup_reviewed_hash'] == review_hash(
-        trim_p['text_template'], 'Acme')
+        trim_p['text_template'], 'Acme', 'sponsor')
     run = temp_db.get_cleanup_runs(limit=1)[0]
     assert run['id'] == summary['runId'] and run['started_at'] == summary['startedAt']
     assert run['status'] == 'completed' and run['trigger'] == 'manual' and run['model'] == 'test-model'
@@ -629,7 +629,7 @@ def test_stats_pending_does_not_block_first_model_review(temp_db, live_route):
         run_cleanup(temp_db)
     assert len(calls) == 1
     assert temp_db.get_ad_pattern_by_id(pattern['id'])['cleanup_reviewed_hash'] == review_hash(
-        pattern['text_template'], pattern['sponsor'])
+        pattern['text_template'], pattern['sponsor'], pattern['category'])
     assert [s['kind'] for s in temp_db.get_cleanup_suggestions(status='pending')] == ['flag']
 
 
@@ -1034,7 +1034,7 @@ def test_model_result_does_not_overwrite_concurrent_stats_decision(temp_db, live
     assert temp_db.get_cleanup_suggestions(status='pending') == []
     assert temp_db.get_cleanup_stats_reviewed(pattern['id'])['flag']
     assert current['cleanup_reviewed_hash'] == review_hash(
-        pattern['text_template'], pattern['sponsor'])
+        pattern['text_template'], pattern['sponsor'], pattern['category'])
 
 
 def test_high_fp_flag_carries_trim_text(temp_db, live_route):
@@ -1057,7 +1057,7 @@ def test_contaminated_keep_becomes_flag(temp_db, live_route):
     assert sugg[0]['kind'] == 'flag' and sugg[0]['payload']['contaminated'] is True
     assert sugg[0]['payload']['recommended'] == 'disable'
     assert temp_db.get_ad_pattern_by_id(p['id'])['cleanup_reviewed_hash'] == review_hash(
-        p['text_template'], p['sponsor'])
+        p['text_template'], p['sponsor'], p['category'])
 
 
 def test_contaminated_keep_does_not_create_category_suggestion(temp_db, live_route):
@@ -1125,7 +1125,7 @@ def test_failing_call_rotates_the_pattern_back_and_parks_it(temp_db, live_route)
         assert temp_db.get_ad_pattern_by_id(bad['id'])['cleanup_reviewed_hash'] == 'invalid:1'
         run_cleanup(temp_db)
         assert AD2 in calls[-1]
-        assert temp_db.get_ad_pattern_by_id(good['id'])['cleanup_reviewed_hash'] == review_hash(AD2, 'Widgetco')
+        assert temp_db.get_ad_pattern_by_id(good['id'])['cleanup_reviewed_hash'] == review_hash(AD2, 'Widgetco', 'sponsor')
         run_cleanup(temp_db)
         run_cleanup(temp_db)
     assert temp_db.get_ad_pattern_by_id(bad['id'])['cleanup_reviewed_hash'] == 'invalid'
@@ -1293,7 +1293,7 @@ def test_apply_trim_in_place_and_undo(temp_db):
     assert result['status'] == 'approved'
     assert after['text_template'] == AD
     assert json.loads(after['intro_variants']) != ['old intro']
-    assert after['cleanup_reviewed_hash'] == review_hash(AD, 'Acme')
+    assert after['cleanup_reviewed_hash'] == review_hash(AD, 'Acme', 'sponsor')
     assert result['applied']['applied_at']
 
     undone = undo_suggestion(temp_db, sid)
@@ -1318,13 +1318,13 @@ def test_combined_trim_and_sponsor_correction_applies_and_undoes_atomically(
     assert updated['text_template'] == AD2
     assert updated['sponsor'] == 'Widgetco'
     assert approved['applied']['after']['sponsor_id'] == updated['sponsor_id']
-    assert updated['cleanup_reviewed_hash'] == review_hash(AD2, 'Widgetco')
+    assert updated['cleanup_reviewed_hash'] == review_hash(AD2, 'Widgetco', 'sponsor')
 
     undo_suggestion(temp_db, sid)
     restored = temp_db.get_ad_pattern_by_id(p['id'])
     assert restored['text_template'] == p['text_template']
     assert restored['sponsor_id'] == p['sponsor_id']
-    assert restored['cleanup_reviewed_hash'] == review_hash(p['text_template'], 'Acme')
+    assert restored['cleanup_reviewed_hash'] == review_hash(p['text_template'], 'Acme', 'sponsor')
 
 
 def test_combined_trim_category_approval_and_undo(temp_db):
@@ -1502,7 +1502,7 @@ def test_apply_split_disables_original_and_undo(temp_db):
         assert piece['created_by'] == 'auto' and piece['is_active'] == 1
         assert piece['cleanup_reviewed_hash']
     assert pieces[0]['sponsor_id'] == possessive_id
-    assert pieces[0]['cleanup_reviewed_hash'] == review_hash(AD, "Acme's")
+    assert pieces[0]['cleanup_reviewed_hash'] == review_hash(AD, "Acme's", 'sponsor')
 
     undo_suggestion(temp_db, sid)
     assert temp_db.get_ad_pattern_by_id(p['id'])['is_active'] == 1
@@ -1704,7 +1704,7 @@ def test_reject_stamps_pattern(temp_db):
     assert result['status'] == 'rejected' and result['reviewed_at']
     assert temp_db.get_ad_pattern_by_id(p['id'])['text_template'] == p['text_template']
     assert temp_db.get_ad_pattern_by_id(p['id'])['cleanup_reviewed_hash'] == review_hash(
-        p['text_template'], 'Acme')
+        p['text_template'], 'Acme', 'sponsor')
     with pytest.raises(SuggestionStateError):
         reject_suggestion(temp_db, sid)
 

@@ -347,7 +347,7 @@ def test_a_keep_stamps_reviewed_and_dequeues(on, live_route):
     _run(on, [p['id']], fake)
     after = _row(on, p['id'])
     assert after['cleanup_queued'] is None
-    assert after['cleanup_reviewed_hash'] == pattern_cleanup.review_hash(p['text_template'], 'Acme')
+    assert after['cleanup_reviewed_hash'] == pattern_cleanup.review_hash(p['text_template'], 'Acme', 'sponsor')
 
 
 def test_a_failed_apply_does_not_abort_the_pass(on, live_route):
@@ -466,7 +466,7 @@ def test_a_weekly_runs_pending_trim_is_not_applied_by_the_new_patterns_pass(on, 
     before = pattern_cleanup._before_snapshot(_row(on, p['id']))
     run_id = on.create_cleanup_run(forced=False, trigger='schedule')
     on.upsert_cleanup_suggestion(run_id, p['id'], 'trim', 0.9, ['r'], {'text': AD}, before)
-    on.stamp_pattern_cleanup_reviewed(p['id'], pattern_cleanup.review_hash(p['text_template'], 'Acme'))
+    on.stamp_pattern_cleanup_reviewed(p['id'], pattern_cleanup.review_hash(p['text_template'], 'Acme', 'sponsor'))
     fake, calls = _fake_llm(_reply())
     _run(on, [p['id']], fake)
     assert calls == [] and _row(on, p['id'])['text_template'] == p['text_template']
