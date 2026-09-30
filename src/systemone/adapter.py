@@ -38,9 +38,8 @@ _ID_LINE = re.compile(r"^\s*\[(\d+)\]\s?(.*)$")
 # Gap cue rows that segment-ID prompts insert between transcript rows (#884).
 _GAP_LINE = re.compile(r"^\s*\[gap\b[^\]]*\]\s*$")
 # Transcript heading: "Transcript:" // old style
-#                  or "Transcript (with [{start}-{end}] timestamp, in seconds):"
-#                  or "Transcript (with [{id}] prefix):"
-_TRANSCRIPT_HEADING = re.compile(r"(?m)^Transcript(?: \(with [^\)\n]+?\))?:[ \t\r]*$")
+#                  or "```transcript-with-<mode>"
+_TRANSCRIPT_HEADING = re.compile(r"(?m)^(?:Transcript:|```transcript-with-[a-z]+)[ \t\r]*$")
 
 _EVIDENCE_MAX_CHARS = 400
 _MAX_OVERFLOW_SPLIT_DEPTH = 3

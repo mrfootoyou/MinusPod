@@ -196,9 +196,9 @@ def test_cleanup_prompt_leaves_out_a_synced_sponsor():
                'text_template': 'Try the thing.'}
     prompt = _user_prompt(pattern, None)
     assert 'Acme' not in prompt
-    assert 'Sponsor on record: unknown' in prompt
-    assert 'Sponsor on record: Acme' in _user_prompt(dict(pattern, sponsor_origin=None), None)
-    assert 'Sponsor on record: Squarespace' in _user_prompt(
+    assert '**Sponsor on record**: null' in prompt
+    assert '**Sponsor on record**: Acme' in _user_prompt(dict(pattern, sponsor_origin=None), None)
+    assert '**Sponsor on record**: Squarespace' in _user_prompt(
         dict(pattern, sponsor='Squarespace'), None)
 
 
