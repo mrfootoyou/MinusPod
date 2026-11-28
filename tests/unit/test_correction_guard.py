@@ -125,11 +125,11 @@ def test_candidates_clamped_to_one_approved_span_yield_one_marker():
          'confirmed_span': dict(span)},
         {'start': 300.0, 'end': 437.0, 'correction_type': 'confirm',
          'confirmed_span': dict(span)}]
-    ads = [{'start': 120.0, 'end': 437.0, 'confidence': 0.5, 'reason': 'a',
+    ads = [{'start': 120.0, 'end': 437.0, 'confidence': 0.5, 'sponsor': 'Acme', 'reason': 'a',
             'detection_stage': 'claude'},
-           {'start': 120.0, 'end': 437.0, 'confidence': 0.5, 'reason': 'b',
+           {'start': 120.0, 'end': 437.0, 'confidence': 0.5, 'sponsor': 'Acme', 'reason': 'b',
             'detection_stage': 'fingerprint'},
-           {'start': 100.0, 'end': 450.0, 'confidence': 0.7, 'reason': 'c',
+           {'start': 100.0, 'end': 450.0, 'confidence': 0.7, 'sponsor': 'Acme', 'reason': 'c',
             'detection_stage': 'text_pattern'}]
     result = AdValidator(episode_duration=3600.0, confirmed_corrections=confirmed).validate(ads)
     accepted = [(a['start'], a['end']) for a in result.ads

@@ -33,8 +33,8 @@ def test_no_merge_across_saved_cut_status_even_same_action():
 
 def test_close_same_action_markers_still_merge():
     ads = [
-        {'start': 100.0, 'end': 130.0, 'confidence': 0.9, 'category': 'sponsor'},
-        {'start': 131.0, 'end': 160.0, 'confidence': 0.9, 'category': 'sponsor'},
+        {'start': 100.0, 'end': 130.0, 'confidence': 0.9, 'category': 'sponsor', 'sponsor': 'Acme'},
+        {'start': 131.0, 'end': 160.0, 'confidence': 0.9, 'category': 'sponsor', 'sponsor': 'Acme'},
     ]
     merged = _validator()._merge_close_ads(ads, ValidationResult(ads=[]), actions_map=None)
     assert len(merged) == 1

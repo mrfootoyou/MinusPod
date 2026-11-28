@@ -109,6 +109,7 @@ from sponsor_service import (
 from text_pattern_matcher import is_defined_pattern
 from transcriber.segments import drop_loop_cues, find_loop_runs
 from text_recurrence import format_recurrence_hint
+from utils.markers import are_distinct_segments, same_sponsor
 from utils.constants import (
     DEFAULT_SYSTEM_PROMPT,
     DETECTION_PROMPT_EXAMPLES,
@@ -1854,7 +1855,9 @@ class AdDetector:
                     return True
             if result.raw_response:
                 all_raw_responses.append(result.raw_response)
-            all_window_ads.extend(result.ads)
+            all_window_ads.extend(
+                {**ad, '_window_idx': result.window_idx} for ad in result.ads
+            )
 
         loss_by_idx = {}
         for result in window_results:
@@ -3357,8 +3360,15 @@ class AdDetector:
         for current in ads[1:]:
             last = merged[-1]
 
-            # Check for overlap (within 3 seconds)
-            if current['start'] <= last['end'] + 3.0:
+            # Check for overlap (or touching/same-sponsor within 3 seconds)
+            gap = current['start'] - last['end']
+            can_merge = (
+                gap < 0
+                or (gap == 0 and not are_distinct_segments(last, current))
+                or (0 < gap <= 3.0 and same_sponsor(last, current)
+                    and not are_distinct_segments(last, current))
+            )
+            if can_merge:
                 last_action = effective_resolved_action(last, action_map)
                 current_action = effective_resolved_action(current, action_map)
                 same_action = action_map is None or last_action == current_action

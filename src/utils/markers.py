@@ -12,7 +12,7 @@ from config import (CORRECTION_MATCH_MIN_COVERAGE, CUE_MATCH_STAGE, HOLD_REASON_
                     HOLD_REASON_CUE_TEMPLATE_UNPROVEN, HOLD_REASON_NO_CUE, MERGE_GAP_THRESHOLD,
                     REVIEWER_HOLD_REASONS, pass2_may_release,
                     is_keep_like, is_pending_review, repair_segment_category)
-from utils.constants import EpisodeStatus
+from utils.constants import EpisodeStatus, sanitize_sponsor_label
 from utils.correction_guard import MIN_CORRECTION_SPAN_S
 from utils.time import overlap_ratio
 
@@ -1096,6 +1096,50 @@ def subtract_spans(pieces, spans):
                   for part in ((lo, min(hi, start)), (max(lo, end), hi))
                   if part[1] > part[0]]
     return pieces
+
+
+_INTERCHANGEABLE_PROMO_CATEGORIES = frozenset({'sponsor', 'cross_promo', 'self_promo'})
+
+
+def _category_group(marker: dict) -> str:
+    """Normalize a marker's category for merge compatibility.
+
+    LLMs frequently vacillate between sponsor, cross_promo, and self_promo on the
+    same ad read, and uncategorized detections default to sponsor; treat all of
+    those as one interchangeable group while keeping intro/outro/recap/interaction
+    distinct.
+    """
+    cat = marker.get('category')
+    if not cat or cat in _INTERCHANGEABLE_PROMO_CATEGORIES:
+        return 'promo'
+    return cat
+
+
+def _normalized_sponsor(marker: dict) -> str | None:
+    """Sanitized lowercase sponsor name for merge comparison, or None."""
+    label = sanitize_sponsor_label(marker.get('sponsor'))
+    return label.lower() if label else None
+
+
+def same_sponsor(left: dict, right: dict) -> bool:
+    """True when both markers carry the same sanitized, non-empty sponsor name."""
+    left_sponsor = _normalized_sponsor(left)
+    right_sponsor = _normalized_sponsor(right)
+    return bool(left_sponsor and right_sponsor and left_sponsor == right_sponsor)
+
+
+def are_distinct_segments(left: dict, right: dict) -> bool:
+    """True when two markers represent distinct segments that should not merge across a gap.
+
+    Categories outside the interchangeable promo group (sponsor/cross_promo/self_promo)
+    never merge with a different category group, and markers with different sanitized
+    sponsor names never merge across a gap.
+    """
+    if _category_group(left) != _category_group(right):
+        return True
+    left_sponsor = _normalized_sponsor(left)
+    right_sponsor = _normalized_sponsor(right)
+    return bool(left_sponsor and right_sponsor and left_sponsor != right_sponsor)
 
 
 def mark_distinct_merge(target: dict, other: dict) -> None:

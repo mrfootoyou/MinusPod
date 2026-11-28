@@ -9,6 +9,7 @@ import math
 import re
 
 from utils.markers import (
+    are_distinct_segments,
     carve_fragment,
     clip_dai_core_spans,
     clip_merge_spans,
@@ -24,6 +25,7 @@ from utils.markers import (
     note_merged_members,
     quote_edge_valid as _quote_edge_valid,
     recorded_member_spans,
+    same_sponsor,
     word_timed_edge_valid,
 )
 from utils.short_asks import floor_for, is_short_ask
@@ -1560,6 +1562,9 @@ def merge_ads_across_short_content_gaps(
                 # Overlapping or touching; let deduplicate_window_ads handle these.
                 break
 
+            if not same_sponsor(current_ad, next_ad) or are_distinct_segments(current_ad, next_ad):
+                break
+
             # Measure actual show-content duration in the gap.
             content_seconds = _content_duration_in_range(segments, gap_start, gap_end)
             if content_seconds >= min_content_seconds:
@@ -1817,8 +1822,15 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
     for current in all_ads[1:]:
         last = merged[-1]
 
-        # Check for overlap (ads within threshold seconds are considered overlapping)
-        if current['start'] <= last['end'] + merge_threshold:
+        # Check for overlap (ads within threshold seconds are considered overlapping).
+        # Non-overlapping detections from the same LLM window or distinct segments stay separate.
+        gap = current['start'] - last['end']
+        same_window = (last.get('_window_idx') is not None
+                       and last.get('_window_idx') == current.get('_window_idx'))
+        can_merge = gap <= merge_threshold and (
+            gap < 0 or (not same_window and not are_distinct_segments(last, current))
+        )
+        if can_merge:
             last_action = effective_resolved_action(last, action_map)
             current_action = effective_resolved_action(current, action_map)
             same_action = action_map is None or last_action == current_action
@@ -1860,6 +1872,9 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
                 last['confidence'] = current['confidence']
         else:
             merged.append(current.copy())
+
+    for ad in merged:
+        ad.pop('_window_idx', None)
 
     if len(merged) < len(all_ads):
         logger.info(f"Window deduplication: {len(all_ads)} -> {len(merged)} ads")

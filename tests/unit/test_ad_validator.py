@@ -287,8 +287,8 @@ class TestAdValidatorMerging:
         validator = AdValidator(episode_duration=300.0, segments=sample_transcript)
 
         close_ads = [
-            {'start': 30.0, 'end': 60.0, 'confidence': 0.90, 'reason': 'First ad segment'},
-            {'start': 63.0, 'end': 90.0, 'confidence': 0.85, 'reason': 'Second ad segment'}  # 3s gap
+            {'start': 30.0, 'end': 60.0, 'confidence': 0.90, 'sponsor': 'Acme', 'reason': 'First ad segment'},
+            {'start': 63.0, 'end': 90.0, 'confidence': 0.85, 'sponsor': 'Acme', 'reason': 'Second ad segment'}  # 3s gap
         ]
 
         result = validator.validate(close_ads)
@@ -2441,11 +2441,11 @@ def test_merge_preserves_vad_adjacency_extension_limit():
     validator = AdValidator(episode_duration=400.0, segments=[])
     result = ValidationResult(ads=[])
     ads = [
-        {'start': 100.0, 'end': 150.0, 'confidence': 0.95,
+        {'start': 100.0, 'end': 150.0, 'confidence': 0.95, 'sponsor': 'Acme',
          'vad_gap_adjacency_extension_seconds': 20.0},
-        {'start': 152.0, 'end': 200.0, 'confidence': 0.95,
+        {'start': 152.0, 'end': 200.0, 'confidence': 0.95, 'sponsor': 'Acme',
          'vad_gap_adjacency_extension_seconds': 20.0},
-        {'start': 202.0, 'end': 250.0, 'confidence': 0.95,
+        {'start': 202.0, 'end': 250.0, 'confidence': 0.95, 'sponsor': 'Acme',
          'vad_gap_adjacency_extension_seconds': 25.0},
     ]
 
@@ -2814,10 +2814,10 @@ def test_auto_pattern_estimated_tail_is_held_without_full_independent_bounds():
 def test_validator_merge_preserves_estimated_pattern_risk():
     validator = AdValidator(3600.0, [], splice_veto_enabled=False)
     markers = [
-        {'start': 0.0, 'end': 60.0, 'confidence': 1.0,
+        {'start': 0.0, 'end': 60.0, 'confidence': 1.0, 'sponsor': 'Acme',
          'reason': 'Acme sponsor read', 'detection_stage': 'fingerprint',
          'fingerprint_match_start': 0.0, 'fingerprint_match_end': 60.0},
-        {'start': 60.0, 'end': 117.0, 'confidence': 1.0,
+        {'start': 60.0, 'end': 117.0, 'confidence': 1.0, 'sponsor': 'Acme',
          'reason': 'Acme intro phrase', 'detection_stage': 'text_pattern',
          'span_estimated': True, 'text_start': 60.0, 'text_end': 90.0,
          'has_estimated_pattern_member': True},

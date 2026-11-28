@@ -59,6 +59,8 @@ from utils.markers import (
     note_fold,
     precise_edge,
     recorded_member_spans,
+    same_sponsor,
+    are_distinct_segments,
     SPEECH_SLOP_S,
     locked_gap_bridgeable,
     reviewer_edge_locked,
@@ -2256,8 +2258,12 @@ class AdValidator:
                 merged.append(current.copy())
                 continue
 
-            # Small gaps always merge; larger ones only across silence.
-            if 0 <= gap and self._gap_merges(last['end'], current['start']):
+            # Small gaps always merge; larger ones only across silence —
+            # but only when both markers belong to the same ad/sponsor.
+            if (0 <= gap
+                    and same_sponsor(last, current)
+                    and not are_distinct_segments(last, current)
+                    and self._gap_merges(last['end'], current['start'])):
                 mark_distinct_merge(last, current)
                 carry_transcript_span(last, current)
                 merge_original_twins(last, current)

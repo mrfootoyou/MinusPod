@@ -518,10 +518,10 @@ def test_validator_keeps_reviewer_locked_edges():
 
 def test_touching_merge_past_locked_end_drops_end_lock():
     validator = AdValidator(episode_duration=100.0, segments=[])
-    ad = {'start': 12.0, 'end': 80.0, 'reviewer_locked_start': 12.0,
+    ad = {'start': 12.0, 'end': 80.0, 'sponsor': 'Acme', 'reviewer_locked_start': 12.0,
           'reviewer_locked_end': 80.0}
     merged = validator._merge_close_ads(
-        [ad, {'start': 80.0, 'end': 90.0}], ValidationResult(ads=[]))
+        [ad, {'start': 80.0, 'end': 90.0, 'sponsor': 'Acme'}], ValidationResult(ads=[]))
     assert [(m['start'], m['end']) for m in merged] == [(12.0, 90.0)]
     assert 'reviewer_locked_end' not in merged[0]
     assert merged[0]['reviewer_locked_start'] == 12.0
@@ -542,8 +542,8 @@ def test_merge_before_locked_start_drops_twin_start_lock():
     validator = AdValidator(episode_duration=100.0, segments=[])
     twin = {'start': 20.0, 'end': 80.0, 'reviewer_locked_start': 20.0,
             'reviewer_locked_end': 80.0}
-    ad = {'start': 12.0, 'end': 80.0, '_orig_twin': twin}
-    later = {'start': 80.0, 'end': 85.0, '_orig_twin': {'start': 10.0, 'end': 85.0}}
+    ad = {'start': 12.0, 'end': 80.0, 'sponsor': 'Acme', '_orig_twin': twin}
+    later = {'start': 80.0, 'end': 85.0, 'sponsor': 'Acme', '_orig_twin': {'start': 10.0, 'end': 85.0}}
     validator._merge_close_ads([ad, later], ValidationResult(ads=[]))
     assert (twin['start'], twin['end']) == (10.0, 85.0)
     assert 'reviewer_locked_start' not in twin
