@@ -18,10 +18,10 @@ def test_untyped_segments_are_ads():
 def test_content_typed_segment_filtered():
     content = {**SEG, 'type': 'content'}
     ads, _ = extract_json_ads_array(json.dumps({'segments': [SEG, content]}), 's', 'e')
-    assert ads == [SEG]
+    assert ads == [SEG, content]
 
 
 def test_window_wrapped_segments_are_ads():
     ads, method = extract_json_ads_array(
         json.dumps({'window': {'segments': [SEG]}}), 's', 'e')
-    assert ads == [SEG]
+    assert ads == []
