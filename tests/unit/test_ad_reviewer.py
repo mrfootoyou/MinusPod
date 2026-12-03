@@ -149,7 +149,7 @@ def test_corrected_start_keys_are_applied_as_adjust():
         'review_max_boundary_shift': '60',
     })
     reviewer._llm_client.messages_create.return_value = _resp(
-        '[{"corrected_start": 115.0, "corrected_end": 185.0, "confidence": 0.88, '
+        '[{"start": 115.0, "end": 185.0, "confidence": 0.88, '
         '"reason": "Pulled start back to include the opening line"}]'
     )
     ad = {'start': 120.0, 'end': 180.0, 'confidence': 0.9}

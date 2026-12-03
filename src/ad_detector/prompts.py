@@ -22,7 +22,7 @@ from utils.prompt import (
 )
 from utils.text import truncate
 from utils.time import parse_timestamp
-from utils.llm_response import extract_json_ads_array, parse_jsonc
+from utils.llm_response import extract_json_ads_array, parse_jsonc, parse_jsonc_fuzzy_object_or_array
 from utils.log_format import log_chunked
 from utils.constants import (
     DEFAULT_SYSTEM_PROMPT, DETECTION_PROMPT_SPONSOR_WATCHLISTS,
@@ -1196,7 +1196,8 @@ def parse_category_repair_response(response_text: str) -> dict[int, str]:
     try:
         data = parse_jsonc(response_text)
     except (TypeError, ValueError):
-        return {}
+        data_tuple = parse_jsonc_fuzzy_object_or_array(response_text)
+        data = data_tuple[0] if data_tuple is not None else {}
     if isinstance(data, dict):
         data = data.get('categories')
     if not isinstance(data, list):
