@@ -3,58 +3,17 @@
 import pytest
 
 from utils.llm_response import (
-    _parse_json_array,
     _parse_json_comment,
-    _parse_json_object,
-    _parse_json_property,
-    _parse_json_token,
-    _parse_json_value,
-    _parse_json_string,
+    _parse_json_token_fuzzy,
+    _parse_json_value_fuzzy,
+    parse_jsonc,
     parse_jsonc_fuzzy_object_or_array,
     _skip_json_whitespace,
     extract_json_ads_array,
     extract_json_object,
     find_first_dict_with_key,
-    find_json_array_candidates,
     json_object_is_blank,
 )
-
-
-# ---------- find_json_array_candidates ----------
-
-def test_find_json_array_simple():
-    assert list(find_json_array_candidates('[1, 2, 3]')) == ['[1, 2, 3]']
-
-
-def test_find_json_array_multiple_top_level():
-    text = 'before [1] mid [2, 3] tail'
-    assert list(find_json_array_candidates(text)) == ['[1]', '[2, 3]']
-
-
-def test_find_json_array_nested():
-    text = 'data: [[1, 2], [3]] end'
-    assert list(find_json_array_candidates(text)) == ['[[1, 2], [3]]']
-
-
-def test_find_json_array_ignores_brackets_in_strings():
-    payload = '[{"label": "[skip] me"}]'
-    got = list(find_json_array_candidates(payload))
-    assert got == [payload]
-
-
-def test_find_json_array_handles_escaped_quotes():
-    payload = '[{"q": "she said \\"hi\\""}]'
-    got = list(find_json_array_candidates(payload))
-    assert got == [payload]
-
-
-def test_find_json_array_empty_input():
-    assert list(find_json_array_candidates('')) == []
-
-
-def test_find_json_array_unclosed_bracket():
-    """Unbalanced brackets do not yield a span."""
-    assert list(find_json_array_candidates('[1, 2')) == []
 
 
 # ---------- extract_json_ads_array ----------
@@ -69,14 +28,14 @@ def test_extract_json_ads_array_markdown_block():
     text = 'Sure thing\n```json\n[{"start": 10, "end": 20}]\n```'
     ads, method = extract_json_ads_array(text)
     assert ads == [{'start': 10, 'end': 20}]
-    # Could match one of several strategies; just check non-None
-    assert method is not None
+    assert method == "markdown_code_block"
 
 
 def test_extract_json_ads_array_with_preamble():
     text = 'Here are the detected ads: [{"start": 1, "end": 2}]'
-    ads, _ = extract_json_ads_array(text)
+    ads, method = extract_json_ads_array(text)
     assert ads == [{'start': 1, 'end': 2}]
+    assert method == "json_array_direct"
 
 
 def test_extract_json_ads_array_single_object_wrapped():
@@ -110,16 +69,17 @@ def test_extract_json_object_markdown_block():
 
 def test_extract_json_object_preamble_stripped():
     text = 'Here is the result: {"verdict": "adjust"}'
-    obj, _ = extract_json_object(text)
+    obj, method = extract_json_object(text)
     assert obj == {'verdict': 'adjust'}
+    assert method == "json_object_direct"
 
 
-def test_extract_json_object_brace_fallback():
+def test_extract_json_object_bracket_fallback():
     """If preamble-strip doesn't help and there's no fence, brace fallback finds the object."""
     text = 'random prefix {"verdict": "confirmed"} random suffix'
     obj, method = extract_json_object(text)
     assert obj == {'verdict': 'confirmed'}
-    assert method == 'fuzzy_json_parser'
+    assert method == "bracket_fallback"
 
 
 def test_extract_json_object_returns_first_object_from_array():
@@ -135,10 +95,10 @@ def test_extract_json_object_no_json_returns_none():
     assert method is None
 
 
-def test_extract_json_object_recovers_malformed_json():
+def test_extract_json_object_rejects_truncated_json():
     obj, method = extract_json_object('{"verdict": "confirmed"')  # missing brace
-    assert obj == {'verdict': 'confirmed'}
-    assert method == 'fuzzy_json_parser'
+    assert obj == None
+    assert method is None
 
 
 # ---------- find_first_dict_with_key ----------
@@ -193,18 +153,7 @@ def test_find_first_dict_with_key_handles_non_dict_root():
 
 # ---------- Backward compatibility shims ----------
 
-def test_ad_detector_reexports_legacy_names():
-    """Existing tests / external callers using ad_detector._find_json_array_candidates
-    and ad_detector.extract_json_ads_array still work."""
-    import ad_detector
-    assert list(ad_detector._find_json_array_candidates('[1, 2]')) is not None
-    assert ad_detector.extract_json_ads_array('[]') is not None
-
-
-def test_extract_json_ads_array_recovers_with_start_end():
-    """Truncation mid-`reason` leaves invalid JSON; salvage regex-extracts start/end and returns a
-    single-ad dict when both were captured."""
-    from utils.llm_response import extract_json_ads_array
+def test_extract_json_ads_array_rejects_truncated_object():
     text = (
         '{\n'
         '  "start": 66.99,\n'
@@ -212,28 +161,17 @@ def test_extract_json_ads_array_recovers_with_start_end():
         '  "confidence": 0.95,\n'
         '  "reason": "Long preamble about the model thinking very carefully'  # truncated, no closing quote / brace
     )
-    ads, method = extract_json_ads_array(text)
-    assert method == "fuzzy_json_parser"
-    assert ads == [{'start': 66.99, 'end': 67.25, 'confidence': 0.95,
-                    'reason': 'Long preamble about the model thinking very carefully'}]
+    ads, _ = extract_json_ads_array(text)
+    assert ads == None
 
 
 def test_extract_json_ads_array_skips_ads_without_start_and_end():
-    """If the truncation happened before start/end were emitted, the dict
-    is unusable; salvage must decline rather than fabricate.
-    """
-    from utils.llm_response import extract_json_ads_array
-    text = '[{"start": 10},{"end": 20, "reason": "I think there might be an ad here'
+    text = '[{"start": 10},{"end": 20}]'
     ads, method = extract_json_ads_array(text)
-    assert ads == [] and method == 'fuzzy_json_parser'
+    assert ads == [] and method == 'json_array_direct'
 
 
-def test_extract_json_ads_array_recovers_array_wrapped_truncation():
-    """Salvage recovers start/end from an array-wrapped (`[{...}]`) response truncated mid-first-object.
-
-    Without it the reviewer falls open or the detector returns no ads for the window. Regression for
-    issue #221 (Gemini truncation in the opt-in reviewer pass)."""
-    from utils.llm_response import extract_json_ads_array
+def test_extract_json_ads_array_rejects_truncated_array():
     text = (
         '[{\n'
         '  "start": 1320.4,\n'
@@ -241,16 +179,11 @@ def test_extract_json_ads_array_recovers_array_wrapped_truncation():
         '  "confidence": 0.92,\n'
         '  "reason": "Sponsored by Babbel: learn a language in just 10 minutes a day, with bite-sized lessons designed by real teachers'
     )
-    ads, method = extract_json_ads_array(text)
-    assert method == "fuzzy_json_parser"
-    assert ads == [{'start': 1320.4, "end": 1514.02, "confidence": 0.92,
-                    'reason': 'Sponsored by Babbel: learn a language in just 10 minutes a day, with bite-sized lessons designed by real teachers'
-                    }]
+    ads, _ = extract_json_ads_array(text)
+    assert ads == None
 
 def test_extract_json_ads_array_accepts_singular_ad_key():
     """Local Ollama models often return {"ad": [...]} instead of {"ads": [...]}."""
-    from utils.llm_response import extract_json_ads_array
-
     ads, method = extract_json_ads_array(
         '{"ad":[{"start":964.0,"end":1015.0,"sponsor":"Mr. Doodle"}]}'
     )
@@ -294,7 +227,6 @@ def test_json_object_is_blank_rejects_anything_that_answers(body):
 # ---------- parse_jsonc ----------
 
 def test_parse_jsonc_removes_comments():
-    from utils.llm_response import parse_jsonc
     assert parse_jsonc('"abc" // comment') == "abc"
     assert parse_jsonc('/* comment */ "abc" /* comment */') == "abc"
     json_with_comments = '''
@@ -310,7 +242,6 @@ def test_parse_jsonc_removes_comments():
     assert parsed == {"key1": "value1", "key2": "value2", "key3": {"foo": None}, "key4": []}
 
 def test_parse_jsonc_removes_trailing_commas():
-    from utils.llm_response import parse_jsonc
     assert parse_jsonc('{"key": "value",}') == {"key": "value"}
     assert parse_jsonc('[123,]') == [123]
     assert parse_jsonc('{"key": {"nested": ["value",],},}') == {"key": {"nested": ["value"]}}
@@ -330,9 +261,8 @@ def test_parse_jsonc_fuzzy_honors_start_position():
     )
 
 
-def test_parse_jsonc_fuzzy_returns_partial_parse_for_truncated_input():
-    text = 'prefix [{"start": 10}, {"start": 20}'
-    assert parse_jsonc_fuzzy_object_or_array(text) == ([{"start": 10}, {"start": 20}], len(text))
+def test_parse_jsonc_fuzzy_returns_none_for_truncated_input():
+    assert parse_jsonc_fuzzy_object_or_array('[{"start": 10}, {"start": 20}') == None
 
 
 def test_parse_jsonc_fuzzy_returns_none_without_json():
@@ -374,52 +304,31 @@ def test_skip_json_whitespace_including_comments():
     ],
 )
 def test_parse_json_token(text, expected):
-    assert _parse_json_token(text) == expected
+    assert _parse_json_token_fuzzy(text) == expected
 
 
 @pytest.mark.parametrize(
     ('text', 'expected'),
     [
-        ('"hello"', ('hello', 7)),
-        (r'"line\n\u0041"', ('line\nA', 14)),
-        ('"two""quotes"', ('two"quotes', 13)),
-        ('"unfinished', ('unfinished', 11)),
-        ('not a string', None),
-    ],
-)
-def test_parse_json_string(text, expected):
-    assert _parse_json_string(text) == expected
-
-
-@pytest.mark.parametrize(
-    ('text', 'expected'),
-    [
+        # null, boolean, and number tests
         ('null', (None, 4)),
         ('true', (True, 4)),
-        ('2.5', (2.5, 3)),
-        ('"value"', ('value', 7)),
+        ('2.5e-1', (0.25, 6)),
+        # string tests
+        ('  "hello"  ', ('hello', 9)),
+        ('"two""quotes"', ('two"quotes', 13)),
+        ('"unterminated by end-of-text', None),
+        ('"unterminated by new\nline"', None),
+        ('not a string', None),
+        # object tests
         ('{"nested": [1]}', ({"nested": [1]}, 15)),
+        ('{ "a": 1, /* comment */ "b": /* comment */ null }', ({"a": 1, "b": None}, 49)),
+        ('{1:2', None), # truncated object
+        # array tests
         ('[1, false]', ([1, False], 10)),
+        ('[1, /* comment */ true, "x"]', ([1, True, 'x'], 28)),
+        ('[1,2', None), # truncated array
     ],
 )
 def test_parse_json_value(text, expected):
-    assert _parse_json_value(text) == expected
-
-
-def test_parse_json_property():
-    assert _parse_json_property('  "name" : /* comment */ "value"') == (
-        ('name', 'value'),
-        32,
-    )
-
-
-def test_parse_json_object_and_array_support_comments_and_partial_input():
-    assert _parse_json_object('{ "a": 1, /* comment */ "b": null }') == (
-        {'a': 1, 'b': None},
-        35,
-    )
-    assert _parse_json_array('[1, /* comment */ true, "x"]') == (
-        [1, True, 'x'],
-        28,
-    )
-    assert _parse_json_array('[1, 2') == ([1, 2], 5)
+    assert _parse_json_value_fuzzy(text) == expected
