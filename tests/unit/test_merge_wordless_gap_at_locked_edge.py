@@ -19,9 +19,9 @@ SEGMENTS = [_seg(412.06, 416.3, 'the obvious choice for contracts'),
 
 def _merge(segments, left=None, right=None):
     validator = AdValidator(episode_duration=1140.5, segments=segments)
-    left = left or {'start': 394.19, 'end': 416.3, 'reviewer_locked_start': 396.4,
-                    'reviewer_locked_end': 416.3}
-    right = right or {'start': 418.192, 'end': 448.11}
+    left = left or {'start': 394.19, 'end': 416.3, 'sponsor': 'Acme',
+                    'reviewer_locked_start': 396.4, 'reviewer_locked_end': 416.3}
+    right = right or {'start': 418.192, 'end': 448.11, 'sponsor': 'Acme'}
     merged = validator._merge_close_ads([left, right], ValidationResult(ads=[]))
     return [(m['start'], m['end']) for m in merged]
 
@@ -31,8 +31,8 @@ def test_wordless_gap_after_a_locked_end_merges():
 
 
 def test_wordless_gap_before_a_locked_start_merges():
-    left = {'start': 394.19, 'end': 416.3}
-    right = {'start': 418.192, 'end': 448.11, 'reviewer_locked_start': 418.192}
+    left = {'start': 394.19, 'end': 416.3, 'sponsor': 'Acme'}
+    right = {'start': 418.192, 'end': 448.11, 'sponsor': 'Acme', 'reviewer_locked_start': 418.192}
 
     assert _merge(SEGMENTS, left=left, right=right) == [(394.19, 448.11)]
 

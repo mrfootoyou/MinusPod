@@ -16,8 +16,9 @@ AFTER = {'start': 122.0, 'end': 140.0, 'text': 'after',
 
 
 def _validator_bridges(segments, gap_end, locked):
-    left = {'start': 100.0, 'end': 120.0}
-    right = {'start': gap_end, 'end': 140.0, **({'reviewer_locked_start': gap_end} if locked else {})}
+    left = {'start': 100.0, 'end': 120.0, 'sponsor': 'Acme'}
+    right = {'start': gap_end, 'end': 140.0, 'sponsor': 'Acme',
+             **({'reviewer_locked_start': gap_end} if locked else {})}
     validator = AdValidator(episode_duration=1000.0, segments=segments)
     return len(validator._merge_close_ads([left, right], ValidationResult(ads=[]))) == 1
 

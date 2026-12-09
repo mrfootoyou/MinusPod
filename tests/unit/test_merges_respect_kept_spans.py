@@ -39,7 +39,7 @@ KEPT = [{'start': 42.0, 'end': 46.0, 'category': 'outro'}]
 
 class TestFillerGapMerge:
     # 4 s of speech in the gap: under the 12 s threshold, so the gap reads as filler.
-    ADS = [_ad(10.0, 40.0), _ad(48.0, 70.0)]
+    ADS = [_ad(10.0, 40.0, sponsor='Acme'), _ad(48.0, 70.0, sponsor='Acme')]
     SEGMENTS = [_seg(10.0, 40.0), _seg(42.0, 46.0), _seg(48.0, 70.0)]
 
     def test_merges_without_barriers(self):
@@ -66,7 +66,7 @@ class TestFillerGapMerge:
         assert _spans(merged) == [(10.0, 70.0)]
 
     def test_blocked_pair_still_merges_with_its_other_neighbour(self):
-        ads = [*self.ADS, _ad(72.0, 90.0)]
+        ads = [*self.ADS, _ad(72.0, 90.0, sponsor='Acme')]
         segments = [*self.SEGMENTS, _seg(72.0, 90.0)]
         merged = merge_ads_across_short_content_gaps(
             ads, segments, min_content_seconds=12.0, barriers=KEPT)
@@ -80,8 +80,9 @@ class TestDeclinedMergeKeepsLengthBudget:
     KEPT = [{'start': 202.0, 'end': 206.0}]
 
     def _episode(self, text):
-        ads = [_ad(10.0, 200.0, reason=text), _ad(208.0, 260.0, reason=text),
-               _ad(270.0, 330.0, reason=text)]
+        ads = [_ad(10.0, 200.0, reason=text, sponsor='Acme'),
+               _ad(208.0, 260.0, reason=text, sponsor='Acme'),
+               _ad(270.0, 330.0, reason=text, sponsor='Acme')]
         segments = [_seg(10.0, 200.0, text), _seg(202.0, 206.0, 'That was the show.'),
                     _seg(208.0, 260.0, text), _seg(261.0, 269.0, 'We talked about the weekend.'),
                     _seg(270.0, 330.0, text)]
@@ -98,7 +99,8 @@ class TestDeclinedMergeKeepsLengthBudget:
     def test_same_sponsor_merge(self):
         ads, segments = self._episode(self.READ)
         assert _spans(merge_same_sponsor_ads(
-            ads, segments, min_content_seconds=12.0)) == [(10.0, 260.0), (270.0, 330.0)]
+            ads, segments, min_content_seconds=12.0)) == [
+            (10.0, 200.0), (208.0, 260.0), (270.0, 330.0)]
         assert _spans(merge_same_sponsor_ads(
             ads, segments, min_content_seconds=12.0, barriers=self.KEPT)) == [
             (10.0, 200.0), (208.0, 260.0), (270.0, 330.0)]
@@ -162,7 +164,7 @@ class TestSameSponsorMerge:
 
 class TestValidatorGapMerge:
     # 3 s gap with speech: under MERGE_GAP_THRESHOLD, so it merges regardless of speech.
-    ADS = [_ad(100.0, 130.0), _ad(133.0, 160.0)]
+    ADS = [_ad(100.0, 130.0, sponsor='Acme'), _ad(133.0, 160.0, sponsor='Acme')]
     SEGMENTS = [_seg(100.0, 130.0), _seg(130.5, 132.5), _seg(133.0, 160.0)]
     KEEP = [{'start': 130.5, 'end': 132.5, 'category': 'outro'}]
 
@@ -196,7 +198,7 @@ class TestValidatorGapMerge:
 def test_declined_merge_judges_each_ad_against_the_feed_length_cap():
     """Without the kept span the two ads merge into one 370 s marker over a 300 s feed cap
     and are held; with it each ad is judged, and cut, on its own."""
-    ads = [_ad(100.0, 280.0), _ad(283.0, 470.0)]
+    ads = [_ad(100.0, 280.0, sponsor='Acme'), _ad(283.0, 470.0, sponsor='Acme')]
     segments = [_seg(t, t + 9.0, f'Talk {t:.0f}.') for t in range(0, 3600, 10)]
 
     def validate(kept_spans):
@@ -337,7 +339,7 @@ class TestRefineEdgesStopAtKeptAudio:
 def test_repeat_twins_do_not_merge_across_a_known_marker():
     """_validate_repeat_twins passes every known marker as a barrier to _refine_boundaries."""
     segments = [_seg(0.0, 100.0), _seg(100.0, 130.0), _seg(134.0, 141.0), _seg(150.0, 180.0)]
-    twins = [_ad(100.0, 130.0), _ad(150.0, 180.0)]
+    twins = [_ad(100.0, 130.0, sponsor='Acme'), _ad(150.0, 180.0, sponsor='Acme')]
     known = [_ad(134.0, 141.0)]
     merged = detect._refine_boundaries([dict(a) for a in twins], segments, keep_ads=[])
     assert _spans(merged) == [(100.0, 180.0)]

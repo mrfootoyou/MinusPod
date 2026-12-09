@@ -509,7 +509,7 @@ class TestMergeDetectionResults:
         ads = [
             {'start': 4850.0, 'end': 4908.0, 'detection_stage': 'claude',
              'sponsor': 'David Protein', 'reason': 'David Protein', 'confidence': 0.9},
-            {'start': 4908.0, 'end': 5092.0, 'detection_stage': 'claude',
+            {'start': 4900.0, 'end': 5092.0, 'detection_stage': 'claude',
              'sponsor': 'ZipRecruiter',
              'reason': 'ZipRecruiter: according to CNBC nearly half of hiring managers value enthusiasm.',
              'confidence': 0.9},

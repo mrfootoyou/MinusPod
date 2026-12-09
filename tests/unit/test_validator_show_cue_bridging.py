@@ -63,6 +63,7 @@ def test_gap_merge(variant):
     validator = _validator([_word(412.0, 416.3), _word(421.0, 425.0)], variant,
                            (416.8, 417.8), (416.8, 419.5))
     merged = validator._merge_close_ads(
-        [{'start': 394.19, 'end': 416.3}, {'start': 418.2, 'end': 448.11}], ValidationResult(ads=[]))
+        [{'start': 394.19, 'end': 416.3, 'sponsor': 'Acme'},
+         {'start': 418.2, 'end': 448.11, 'sponsor': 'Acme'}], ValidationResult(ads=[]))
     expected = [(394.19, 416.3), (418.2, 448.11)] if variant[4] else [(394.19, 448.11)]
     assert [(m['start'], m['end']) for m in merged] == expected

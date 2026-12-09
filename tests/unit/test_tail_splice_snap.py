@@ -322,6 +322,7 @@ def test_validator_merge_clears_stale_earlier_tail_provenance(gap):
         'start': 100.0,
         'end': 130.0,
         'confidence': 0.9,
+        'sponsor': 'Acme',
         'reason': 'Sponsor ad part one',
         'end_extended_by_content': True,
         'tail_splice_snap': {'event_time': 130.0},
@@ -330,6 +331,7 @@ def test_validator_merge_clears_stale_earlier_tail_provenance(gap):
         'start': 130.0 + gap,
         'end': 160.0,
         'confidence': 0.9,
+        'sponsor': 'Acme',
         'reason': 'Sponsor ad part two',
     }
     validator = AdValidator(
@@ -350,6 +352,7 @@ def test_validator_merge_inherits_later_tail_provenance():
         'start': 100.0,
         'end': 130.0,
         'confidence': 0.9,
+        'sponsor': 'Acme',
         'reason': 'Sponsor ad part one',
     }
     later_snap = {'event_time': 160.0, 'original_end': 158.0}
@@ -357,6 +360,7 @@ def test_validator_merge_inherits_later_tail_provenance():
         'start': 132.0,
         'end': 160.0,
         'confidence': 0.9,
+        'sponsor': 'Acme',
         'reason': 'Sponsor ad part two',
         'end_extended_by_content': True,
         'tail_splice_snap': later_snap,

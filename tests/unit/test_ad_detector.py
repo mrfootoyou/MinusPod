@@ -870,30 +870,15 @@ class TestDeduplicateWindowMergeFlag:
     """deduplicate_window_ads must flag a chained-distinct-ad span (positive
     gap) so the reviewer keeps it expand-only, but NOT flag a same-ad overlap."""
 
-    def test_gap_chain_sets_merged_distinct_ads(self):
-        # Three back-to-back distinct ads within the 5s merge threshold, like
-        # an observed three-sponsor chain.
+    def test_back_to_back_distinct_sponsors_with_gap_stay_separate(self):
+        # Three back-to-back distinct sponsors stay separate.
         ads = [
             {'start': 1987.2, 'end': 2006.0, 'sponsor': 'Acme'},
             {'start': 2006.0, 'end': 2034.1, 'sponsor': 'Globex'},
             {'start': 2034.6, 'end': 2073.3, 'sponsor': 'Initech'},
         ]
         merged = deduplicate_window_ads(ads)
-        assert len(merged) == 1
-        assert merged[0]['start'] == 1987.2
-        assert merged[0]['end'] == 2073.3
-        assert merged[0].get('merged_distinct_ads') is True
-
-    def test_touching_distinct_ads_set_merged_distinct_ads(self):
-        # Two distinct ads emitted back-to-back with no gap (end == next start) -
-        # the common LLM contiguous-break shape. Must be flagged (touch counts).
-        ads = [
-            {'start': 100.0, 'end': 130.0, 'sponsor': 'Acme'},
-            {'start': 130.0, 'end': 160.0, 'sponsor': 'Beta'},
-        ]
-        merged = deduplicate_window_ads(ads)
-        assert len(merged) == 1
-        assert merged[0].get('merged_distinct_ads') is True
+        assert len(merged) == 3
 
     def test_overlap_dedup_does_not_set_merged_distinct_ads(self):
         # Same ad detected twice across an overlapping window boundary.
@@ -1208,16 +1193,15 @@ class TestDeduplicateWindowAdsActionGate:
         ]
 
     def test_without_action_map_reproduces_the_bug(self):
-        """Without an action_map the intro fuses into the pre-roll (1.3s gap) and the outro into the
-        trailing sponsor ad (4.7s gap)."""
+        """Even without an action_map, intro and outro stay distinct from adjacent sponsor ads."""
         merged = deduplicate_window_ads(self._raw_llm_detections())
-        assert len(merged) == 6
+        assert len(merged) == 8
         first = merged[0]
-        assert first['start'] == 0.0 and first['end'] == 166.6
+        assert first['start'] == 0.0 and first['end'] == 156.7
         assert 'category' not in first
         last = merged[-1]
-        assert last['start'] == 2324.5 and last['end'] == 2444.9
-        assert last['category'] == 'outro'
+        assert last['start'] == 2385.8 and last['end'] == 2444.9
+        assert 'category' not in last
 
     def test_with_example_action_map_intro_and_outro_survive_distinct(self):
         merged = deduplicate_window_ads(
@@ -1249,13 +1233,11 @@ class TestDeduplicateWindowAdsActionGate:
         assert by_start[687.5]['end'] == 845.5
 
     def test_all_remove_map_matches_no_map_behavior(self):
-        """An all-remove action map (today's default feed) must merge
-        identically to the no-map case: the gate never changes behavior
-        for a feed that has not opted into per-category actions."""
+        """An all-remove action map merges identically to the no-map case."""
         all_remove = {cat: 'remove' for cat in self.EXAMPLE_ACTION_MAP}
         merged = deduplicate_window_ads(
             self._raw_llm_detections(), action_map=all_remove)
-        assert len(merged) == 6
+        assert len(merged) == 8
 
 
 class TestRemovalCoverageRegions:

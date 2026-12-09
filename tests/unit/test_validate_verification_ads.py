@@ -56,8 +56,8 @@ def test_merge_keeps_correct_twin_for_later_ad():
     # away. Pre-fix, positional pairing matched merged-AB with A's original
     # and C with B's original. C must pair with C's own original.
     processed = [
-        {'start': 100.0, 'end': 130.0, 'confidence': 0.9},
-        {'start': 133.0, 'end': 160.0, 'confidence': 0.9},
+        {'start': 100.0, 'end': 130.0, 'confidence': 0.9, 'sponsor': 'Acme'},
+        {'start': 133.0, 'end': 160.0, 'confidence': 0.9, 'sponsor': 'Acme'},
         {'start': 400.0, 'end': 430.0, 'confidence': 0.9},
     ]
     original = [
@@ -77,8 +77,8 @@ def test_merge_keeps_correct_twin_for_later_ad():
 
 def test_merge_preserves_later_measured_split_fragment():
     processed = [
-        {'start': 100.0, 'end': 102.0, 'confidence': 0.85},
-        {'start': 106.0, 'end': 108.0, 'confidence': 0.85,
+        {'start': 100.0, 'end': 102.0, 'confidence': 0.85, 'sponsor': 'Acme'},
+        {'start': 106.0, 'end': 108.0, 'confidence': 0.85, 'sponsor': 'Acme',
          '_measured_split_fragment': True},
     ]
     original = [
@@ -184,8 +184,8 @@ def test_kept_tail_blocks_trailing_ad_extension():
 def test_kept_range_between_candidates_blocks_their_merge():
     """The kept ranges reach the validator as kept_spans; a 3 s gap holding one does not merge."""
     processed = [
-        {'start': 100.0, 'end': 130.0, 'confidence': 0.9, 'category': 'sponsor'},
-        {'start': 133.0, 'end': 160.0, 'confidence': 0.9, 'category': 'sponsor'},
+        {'start': 100.0, 'end': 130.0, 'confidence': 0.9, 'category': 'sponsor', 'sponsor':'Acme'},
+        {'start': 133.0, 'end': 160.0, 'confidence': 0.9, 'category': 'sponsor', 'sponsor':'Acme'},
     ]
     original = [{'start': 1100.0, 'end': 1130.0}, {'start': 1133.0, 'end': 1160.0}]
 
@@ -1501,8 +1501,8 @@ def _show_cue_analysis(start, end):
 def _merge_across_cue(analysis):
     # Pass-1 cut 100-200s removed with no replacement: original time is processed time + 100s.
     pass1_cuts = [{'start': 100.0, 'end': 200.0, 'replacement_duration': 0.0}]
-    processed = [{'start': 380.0, 'end': 398.0, 'confidence': 0.9},
-                 {'start': 402.0, 'end': 430.0, 'confidence': 0.9}]
+    processed = [{'start': 380.0, 'end': 398.0, 'confidence': 0.9, 'sponsor': 'Acme'},
+                 {'start': 402.0, 'end': 430.0, 'confidence': 0.9, 'sponsor': 'Acme'}]
     original = [{'start': 480.0, 'end': 498.0}, {'start': 502.0, 'end': 530.0}]
     kept_proc, _ = _validate_verification_ads(
         'show', 'ep1', processed, original, _segments(), ads_to_remove=pass1_cuts,

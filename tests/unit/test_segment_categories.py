@@ -415,11 +415,13 @@ class TestIntroOutroSurviveFullPipeline:
         # category label (an all-remove map cuts everything).
         assert all(all_remove[normalize_segment_category(m.get('category'))] == 'remove'
                    for m in remove_ads)
-        # Intro fused into the pre-roll block, outro fused into the
-        # trailing sponsor ad, matching the unfixed shape.
+        # Intro and outro remain distinct markers from adjacent sponsor reads,
+        # while every marker still resolves to remove.
         by_start = {m['start']: m for m in remove_ads}
-        assert by_start[0.0]['end'] == 166.6
-        assert by_start[2324.5]['end'] == 2444.9
+        assert by_start[0.0]['end'] == 156.7
+        assert by_start[158.0]['end'] == 166.6
+        assert by_start[2324.5]['end'] == 2381.1
+        assert by_start[2385.8]['end'] == 2444.9
 
 
 class TestMergedSpanTakesTheDominantCategory:

@@ -482,11 +482,15 @@ def _window_merged(second_stage):
     them: touching spans, so the merge records both as protected members."""
     ads = [
         {'start': 100.0, 'end': 200.0, 'confidence': 0.9,
-         'detection_stage': 'claude', 'reason': 'Acme read'},
+         'detection_stage': 'claude', 'reason': 'Acme read',
+         'category': 'sponsor', 'sponsor': 'Acme', '_window_idx': 0},
         {'start': 203.0, 'end': 260.0, 'confidence': 0.8,
-         'detection_stage': second_stage, 'reason': 'Acme code'},
+         'detection_stage': second_stage, 'reason': 'Acme code',
+         'category': 'sponsor', 'sponsor': 'Acme', '_window_idx': 1},
     ]
-    return deduplicate_window_ads(ads)[0]
+    merged = deduplicate_window_ads(ads)
+    assert len(merged) == 1
+    return merged[0]
 
 
 def test_llm_members_record_their_stage_through_window_dedup():

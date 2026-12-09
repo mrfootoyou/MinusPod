@@ -134,14 +134,16 @@ def test_text_inside_both_edges_guesses_no_edge():
 
 def _pattern(start, end):
     return {'start': start, 'end': end, 'confidence': 0.9,
-            'detection_stage': 'text_pattern', 'pattern_id': 8,
-            'category': 'sponsor', 'reason': 'Pattern #8'}
+            'category': 'sponsor', 'sponsor': 'Acme',
+            'reason': 'Pattern #8',
+            'detection_stage': 'text_pattern', 'pattern_id': 8}
 
 
 def _llm(start, end, confidence, end_text=None):
     return {'start': start, 'end': end, 'confidence': confidence,
-            'detection_stage': 'claude', 'category': 'sponsor',
-            'reason': 'Sponsor read', 'end_text': end_text}
+            'category': 'sponsor', 'sponsor': 'Acme',
+            'reason': 'Sponsor read', 'end_text': end_text,
+            'detection_stage': 'claude'}
 
 
 def test_a_weak_detection_past_a_pattern_edge_is_detected_on_either_side():
