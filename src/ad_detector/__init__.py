@@ -115,6 +115,7 @@ from sponsor_service import (
 from text_pattern_matcher import is_defined_pattern
 from transcriber.segments import drop_loop_cues, find_loop_runs
 from text_recurrence import format_recurrence_hint
+from utils.markers import are_segments_mergeable
 from utils.constants import (
     DEFAULT_SYSTEM_PROMPT,
     DETECTION_PROMPT_EXAMPLES,
@@ -1794,7 +1795,6 @@ class AdDetector:
         """
         all_raw_responses = []
         all_window_ads = []
-        all_window_ids = []
         failed_windows = 0
         window_losses = {}
         last_error = None
@@ -1900,8 +1900,10 @@ class AdDetector:
                     return True
             if result.raw_response:
                 all_raw_responses.append(result.raw_response)
-            all_window_ads.extend(result.ads)
-            all_window_ids.extend([result.window_idx] * len(result.ads))
+            # Include the window index with each ad for later deduplication.
+            all_window_ads.extend(
+                {**ad, '_window_idx': result.window_idx} for ad in result.ads
+            )
 
         loss_by_idx = {}
         for result in window_results:
@@ -1994,8 +1996,9 @@ class AdDetector:
 
         # Deduplicate ads across windows
         self._apply_sponsor_segment_categories(all_window_ads, slug, episode_id)
-        final_ads = deduplicate_window_ads(all_window_ads, action_map=action_map,
-                                           window_ids=all_window_ids)
+        final_ads = deduplicate_window_ads(all_window_ads, action_map=action_map)
+        for ad in final_ads:
+            ad.pop('_window_idx', None)
         return (final_ads, all_raw_responses, failed_windows, None,
                 category_missing, category_total, category_repaired,
                 window_losses, addressing)
@@ -3393,8 +3396,14 @@ class AdDetector:
         for current in ads[1:]:
             last = merged[-1]
 
-            # Check for overlap (within 3 seconds)
-            if current['start'] <= last['end'] + 3.0:
+            # Check for overlap (or touching/same-sponsor within 3 seconds)
+            gap = current['start'] - last['end']
+            can_merge = (
+                gap < 0 # overlapping
+                or (gap <= 3.0
+                    and are_segments_mergeable(last, current, require_sponsor_match=(gap > 0)))
+            )
+            if can_merge:
                 last_action = effective_resolved_action(last, action_map)
                 current_action = effective_resolved_action(current, action_map)
                 same_action = action_map is None or last_action == current_action
@@ -3435,7 +3444,7 @@ class AdDetector:
                 # that only crosses the neighbour's tail (a break jingle opening
                 # the intro); real overlap still merges.
                 if ((pattern_match_category_differs(last, current)
-                        and current['start'] >= last['end'] - PATTERN_SEAM_OVERLAP_SECONDS)
+                        and gap <= PATTERN_SEAM_OVERLAP_SECONDS)
                         or fingerprint_match_crosses_neighbour_tail(last, current)):
                     merged.append(_with_category_span(current.copy()))
                     continue

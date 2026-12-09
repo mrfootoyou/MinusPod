@@ -376,8 +376,8 @@ def _validate_with_ledger(processed, original, fp_corrections=()):
 
 
 def test_validator_merge_records_the_absorbed_finding_as_covered(caplog):
-    processed = [{'start': 100.0, 'end': 130.0, 'confidence': 0.9},
-                 {'start': 133.0, 'end': 160.0, 'confidence': 0.9}]
+    processed = [{'start': 100.0, 'end': 130.0, 'confidence': 0.9, 'sponsor': 'Acme'},
+                 {'start': 133.0, 'end': 160.0, 'confidence': 0.9, 'sponsor': 'Acme'}]
     original = [dict(p) for p in processed]
     (_proc, kept_orig), ledger = _validate_with_ledger(processed, original)
     assert kept_orig == [original[0]]

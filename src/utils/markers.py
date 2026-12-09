@@ -13,7 +13,7 @@ from config import (CORRECTION_MATCH_MIN_COVERAGE, CUE_MATCH_STAGE, HOLD_REASON_
                     HOLD_REASON_CUE_TEMPLATE_UNPROVEN, HOLD_REASON_NO_CUE, MERGE_GAP_THRESHOLD,
                     REVIEWER_HOLD_REASONS, pass2_may_release,
                     is_keep_like, is_pending_review, repair_segment_category)
-from utils.constants import EpisodeStatus
+from utils.constants import EpisodeStatus, sanitize_sponsor_label
 from utils.correction_guard import MIN_CORRECTION_SPAN_S
 from utils.time import overlap_ratio
 
@@ -1122,6 +1122,49 @@ def subtract_spans(pieces, spans):
 def overlaps_any_span(spans, start: float, end: float) -> bool:
     """True when a {'start', 'end'} span overlaps [start, end]; touching an edge does not count."""
     return any(span['start'] < end and span['end'] > start for span in spans or ())
+
+
+_INTERCHANGEABLE_PROMO_CATEGORIES = frozenset({'sponsor', 'cross_promo', 'self_promo'})
+
+
+def _category_group(marker: dict) -> str:
+    """Normalize a marker's category for merge compatibility.
+
+    LLMs frequently vacillate between sponsor, cross_promo, and self_promo on the
+    same ad read, and uncategorized detections default to sponsor; treat all of
+    those as one interchangeable group while keeping intro/outro/recap/interaction
+    distinct.
+    """
+    cat = marker.get('category')
+    if not cat or cat in _INTERCHANGEABLE_PROMO_CATEGORIES:
+        return 'promo'
+    return cat.lower()
+
+
+def _normalized_sponsor(marker: dict) -> str | None:
+    """Sanitized lowercase sponsor name for merge comparison, or None."""
+    label = sanitize_sponsor_label(marker.get('sponsor'))
+    return label.lower() if label else None
+
+
+def are_segments_mergeable(left: dict, right: dict,
+                           require_sponsor_match: bool = False) -> bool:
+    """True when two ads/markers represent segments that may be merged.
+
+    To be mergable, two markers must belong to the same category group and
+    sponsor names. Promo categories allow a missing sponsor names unless
+    `require_sponsor_match` is True.
+    """
+    cat_group = _category_group(left)
+    if cat_group != _category_group(right):
+        return False
+    left_sponsor = _normalized_sponsor(left)
+    right_sponsor = _normalized_sponsor(right)
+    if not (left_sponsor and right_sponsor) and cat_group == 'promo':
+        # promotion missing one or both sponsors.
+        # these are mergeable as long as sponsor match is not required.
+        return not require_sponsor_match
+    return left_sponsor == right_sponsor  # may be None
 
 
 def mark_distinct_merge(target: dict, other: dict) -> None:

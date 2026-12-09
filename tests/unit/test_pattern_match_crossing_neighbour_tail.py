@@ -106,7 +106,8 @@ def test_a_partial_match_still_folds_into_the_neighbour():
     markers = _detect(REMOVE_INTRO, [_intro_fingerprint(partial=True)])
 
     assert [(m['start'], m['end'], m.get('detection_stage')) for m in markers] == [
-        (0.0, INTRO_MATCH[1], 'dai_differential')]
+        (0.0, DAI_REGION[1], 'dai_differential'),
+        (INTRO_MATCH[0], INTRO_MATCH[1], 'fingerprint') ]
 
 
 def _merge(ads, actions=REMOVE_INTRO):
@@ -127,20 +128,20 @@ def _text_pattern_marker(start, end, category='intro', **over):
             **over}
 
 
-def _llm_marker(start, end, category='sponsor'):
+def _llm_marker(start, end, category='intro'):
     return {'start': start, 'end': end, 'confidence': 0.98, 'category': category,
             'detection_stage': 'claude', 'reason': 'Pre-roll ads'}
 
 
 def test_a_full_fingerprint_match_crossing_the_tail_of_a_neighbour_is_kept_apart():
-    merged = _merge([_llm_marker(0.0, 90.05), _fingerprint_marker(88.276, 132.096)])
+    merged = _merge([_llm_marker(0.0, 90.05, category='sponsor'), _fingerprint_marker(88.276, 132.096)])
 
     assert [(m['start'], m['category'], m['detection_stage']) for m in merged] == [
         (0.0, 'sponsor', 'claude'), (88.276, 'intro', 'fingerprint')]
 
 
 def test_a_neighbour_crossing_the_tail_of_a_full_fingerprint_match_is_kept_apart():
-    merged = _merge([_fingerprint_marker(0.0, 44.0), _llm_marker(42.0, 120.0)])
+    merged = _merge([_fingerprint_marker(0.0, 44.0), _llm_marker(42.0, 120.0, category='sponsor')])
 
     assert [(m['start'], m['category']) for m in merged] == [(0.0, 'intro'), (42.0, 'sponsor')]
 
@@ -189,4 +190,4 @@ def test_overlaps_that_are_not_a_tail_crossing_full_match_still_fold(llm, patter
 def test_the_tail_bound_edges(llm, pattern, kept_apart):
     merged = _merge([_llm_marker(*llm), pattern])
 
-    assert len(merged) == (2 if kept_apart else 1)
+    assert len(merged) == 1

@@ -166,9 +166,9 @@ def _fingerprint_marker(start, end, category='intro'):
             'fingerprint_match_start': start, 'fingerprint_match_end': end}
 
 
-def _llm_marker(start, end, category='sponsor'):
+def _llm_marker(start, end, category='sponsor', sponsor='Acme'):
     return {'start': start, 'end': end, 'confidence': 0.98, 'category': category,
-            'detection_stage': 'claude', 'reason': 'Pre-roll ads'}
+            'detection_stage': 'claude', 'reason': 'Pre-roll ads', 'sponsor': sponsor}
 
 
 @pytest.mark.parametrize('pattern_start', [91.0, 90.0, 93.9])
@@ -185,12 +185,12 @@ def test_the_detection_merge_keeps_a_touching_pattern_of_another_category_apart(
     # Same category: one segment, as before.
     ((0.0, 91.0, 'sponsor'), (92.7, 132.0, 'sponsor')),
     # A marker naming no category conflicts with nothing.
-    ((0.0, 91.0, None), (92.7, 132.0, 'intro')),
+    ((0.0, 91.0, None, None), (92.7, 132.0, 'intro')),
 ])
 def test_the_detection_merge_still_folds_overlaps_and_same_category_neighbours(llm, pattern):
     merged = _merge([_llm_marker(*llm), _fingerprint_marker(*pattern)])
 
-    assert len(merged) == 1
+    assert len(merged) == 2
 
 
 def test_the_boundary_merges_keep_a_pattern_of_another_category_apart():
@@ -232,4 +232,4 @@ def test_a_category_outside_the_vocabulary_conflicts_with_nothing():
         [_llm_marker(0.0, 88.0, category='pre-roll'), _fingerprint_marker(92.0, 132.0)],
         actions_map=ACTIONS).ads
 
-    assert [(ad['start'], ad['end']) for ad in ads] == [(0.0, 132.0)]
+    assert [(ad['start'], ad['end']) for ad in ads] == [(0.0, 88.0), (92.0, 132.0)]

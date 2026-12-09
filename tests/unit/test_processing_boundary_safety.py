@@ -278,11 +278,13 @@ def _promo_members(precise_read=True, text_defined=False):
     """Fingerprint and estimated text self-promo inside a longer sponsor read."""
     fingerprint = {'start': 2588.74, 'end': 2617.19, 'confidence': 0.99,
                    'detection_stage': 'fingerprint', 'category': 'self_promo',
+                   'sponsor': 'PodCast',
                    'pattern_id': 12, 'pattern_defined': False,
                    'fingerprint_match_start': 2588.74, 'fingerprint_match_end': 2617.19,
                    'reason': 'Show promo fingerprint'}
     text = {'start': 2595.7, 'end': 2675.0, 'confidence': 0.9,
             'detection_stage': 'text_pattern', 'category': 'self_promo',
+            'sponsor': 'PodCast',
             'pattern_id': 13, 'pattern_defined': text_defined, 'span_estimated': True,
             'text_start': 2595.7, 'text_end': PROMO_TEXT_END, 'reason': 'Show promo text'}
     read = {'start': 2593.03, 'end': READ_END, 'confidence': 0.96,
@@ -347,7 +349,7 @@ def test_defined_promo_pattern_is_never_clipped_to_its_text():
 
     assert [(round(a['start'], 2), round(a['end'], 2),
              effective_resolved_action(a, KEEP_PROMO_MAP)) for a in merged] == [
-        (*PROMO_KEEP, 'keep'), (PROMO_KEEP[1], READ_END, 'remove')]
+        (*PROMO_KEEP, 'keep'), (2595.7, 2675.0, 'remove'), (PROMO_KEEP[1], READ_END, 'remove')]
 
 
 def _review_read_start(proposed_start, original, core_start):

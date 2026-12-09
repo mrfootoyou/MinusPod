@@ -441,7 +441,7 @@ def test_placed_read_folded_with_an_unplaced_hull_is_cut_in_either_order(placed_
 @pytest.mark.parametrize('stage', ['claude', 'text_pattern', 'fingerprint'])
 def test_measured_marker_absorbing_an_unplaced_hull_is_cut_only_where_it_measured(stage):
     assert _validated([_beside(stage, 530.0, 568.0), _unplaced_pattern_ad(570.0, 680.0)]) == [
-        (530.0, 568.0, 'ACCEPT'), (568.0, 680.0, 'REVIEW')]
+        (530.0, 568.0, 'ACCEPT'), (570.0, 680.0, 'REVIEW')]
     assert _validated([_beside(stage, 540.0, 590.0), _unplaced_pattern_ad(570.0, 680.0)]) == [
         (540.0, 590.0, 'ACCEPT'), (590.0, 680.0, 'REVIEW')]
 
@@ -505,7 +505,7 @@ def test_estimate_folded_under_a_fingerprint_is_held_past_it(defined):
 def test_estimate_merged_across_a_gap_after_a_read_is_held_past_it(defined):
     # The intro text 2 s after the read is cut with it; the guess past the text is not.
     assert _validated([_beside('claude', 560.0, 598.0), _estimate(defined)]) == [
-        (560.0, 608.0, 'ACCEPT'), (608.0, 690.0, 'REVIEW')]
+        (560.0, 598.0, 'ACCEPT'), (600.0, 690.0, 'REVIEW')]
 
 
 def _probe_segments(timing):

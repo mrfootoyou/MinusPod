@@ -122,18 +122,21 @@ def test_overlap_extension_widens_protected_union():
     # protected union or a later trim could sever the added tail.
     ads = [
         {'start': 100.0, 'end': 130.0, 'detection_stage': 'claude',
-         'confidence': 0.9, 'reason': 'ad one'},
+         'confidence': 0.9, 'reason': 'ad one',
+         'sponsor': 'Acme', '_window_idx': 0},
         {'start': 131.0, 'end': 170.0, 'detection_stage': 'claude',
-         'confidence': 0.9, 'reason': 'ad two'},
+         'confidence': 0.9, 'reason': 'ad two',
+         'sponsor': 'Beta', '_window_idx': 0},
         {'start': 165.0, 'end': 220.0, 'detection_stage': 'claude',
-         'confidence': 0.9, 'reason': 'ad two re-detected across windows'},
+         'confidence': 0.9, 'reason': 'ad two re-detected across windows',
+         'sponsor': 'Beta', '_window_idx': 1},
     ]
     merged = deduplicate_window_ads(ads)
-    assert len(merged) == 1
-    m = merged[0]
+    assert len(merged) == 2
+    m = merged[-1]
     assert m['end'] == 220.0
-    assert m['merged_distinct_ads'] is True
-    assert m['merged_protected_start'] == 100.0
+    assert 'merged_distinct_ads' not in m
+    assert m['merged_protected_start'] == 131.0
     assert m['merged_protected_end'] == 220.0
 
 
@@ -412,20 +415,17 @@ def test_protected_spans_are_empty_when_no_member_was_anchored():
     assert protected_member_spans(unprotected, 90.0, 200.0) == []
 
 
-def test_window_dedup_records_member_spans():
+def test_window_dedup_records_does_not_merge_non_overlapping_ads():
     ads = [
         {'start': 100.0, 'end': 130.0, 'detection_stage': 'claude',
-         'confidence': 0.9, 'reason': 'ad one'},
+         'confidence': 0.9, 'reason': 'ad one', 'sponsor': 'Acme'},
         {'start': 131.0, 'end': 170.0, 'detection_stage': 'claude',
-         'confidence': 0.9, 'reason': 'ad two'},
+         'confidence': 0.9, 'reason': 'ad two', 'sponsor': 'Acme'},
     ]
 
     merged = deduplicate_window_ads(ads)
 
-    assert member_bases(merged[0]['merged_member_spans']) == [
-        {'start': 100.0, 'end': 130.0, 'stage': 'claude'},
-        {'start': 131.0, 'end': 170.0, 'stage': 'claude'},
-    ]
+    assert len(merged) == 2
 
 
 MERGE_KEYS = ('merged_distinct_ads', 'merged_protected_start',

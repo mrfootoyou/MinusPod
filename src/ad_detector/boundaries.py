@@ -10,6 +10,7 @@ import re
 from typing import NamedTuple
 
 from utils.markers import (
+    are_segments_mergeable,
     carve_fragment,
     clip_dai_core_spans,
     clip_merge_spans,
@@ -1744,6 +1745,8 @@ def merge_ads_across_short_content_gaps(
 
             # A filler gap does not make a pattern match part of a neighbour
             # of another category (see _merge_detection_results).
+            if not are_segments_mergeable(current_ad, next_ad, require_sponsor_match=True):
+                break
             if pattern_match_category_differs(current_ad, next_ad):
                 break
 
@@ -2012,11 +2015,14 @@ def split_conflicting_action_span(last: dict, current: dict,
 
 def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
                            action_map: dict[str, str] | None = None,
-                           window_ids: list[int] | None = None) -> list[dict]:
+                           ) -> list[dict]:
     """Deduplicate and merge ads detected across multiple windows.
 
     An ad spanning two windows may be detected by both; this merges the
     overlapping detections.
+
+    Each ad should have a `_window_idx` key indicating the window it came
+    from. Defaults to 0.
 
     Args:
         all_ads: Combined list of ads from all windows
@@ -2026,8 +2032,6 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
             window detections whose categories resolve to different actions are
             never fused before categories are normalized. None treats every
             category as the same action.
-        window_ids: Window index of each ad, parallel to ``all_ads``. Two
-            non-overlapping ads from one window stay separate. None fuses them.
 
     Returns:
         Deduplicated list with overlapping ads merged
@@ -2035,47 +2039,36 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
     if not all_ads:
         return []
 
-    if window_ids is None:
-        windows = [None] * len(all_ads)
-    else:
-        if len(window_ids) != len(all_ads):
-            raise ValueError("window_ids must be parallel to all_ads")
-        windows = list(window_ids)
+    # Sort by start time
+    all_ads = sorted(all_ads, key=lambda ad: ad['start'])
 
-    # Sort by start time, keeping each ad's window with it
-    order = sorted(range(len(all_ads)), key=lambda i: all_ads[i]['start'])
-    all_ads = [all_ads[i] for i in order]
-    windows = [windows[i] for i in order]
-
-    # Merge overlapping ads; merged_windows[i] holds the windows behind merged[i]
+    # Merge overlapping ads
     merged = [all_ads[0].copy()]
-    merged_windows = [{windows[0]}]
-
-    for current, current_window in zip(all_ads[1:], windows[1:], strict=True):
+    for current in all_ads[1:]:
         last = merged[-1]
-        same_window_neighbour = (
-            current_window is not None
-            and current['start'] >= last['end']
-            and current_window in merged_windows[-1]
-        )
+        gap = current['start'] - last['end']
+        different_windows = last.get('_window_idx', 0) != current.get('_window_idx', 0)
 
-        # Check for overlap (ads within threshold seconds are considered overlapping)
-        if current['start'] <= last['end'] + merge_threshold and not same_window_neighbour:
+        # Check for overlap (ads within threshold seconds are considered overlapping).
+        # Non-overlapping detections from the same LLM window or distinct segments stay separate.
+        can_merge = (
+            gap <= merge_threshold
+            and (
+                gap < 0 # overlapping
+                or (different_windows and are_segments_mergeable(last, current)))
+            )
+        if can_merge:
             last_action = effective_resolved_action(last, action_map)
             current_action = effective_resolved_action(current, action_map)
             same_action = action_map is None or last_action == current_action
             if not same_action:
-                group = merged_windows[-1] | {current_window}
                 new_last, new_entries = split_conflicting_action_span(
                     last, current, last_action, current_action)
                 if new_last is None:
                     merged.pop()
-                    merged_windows.pop()
                 else:
                     merged[-1] = new_last
-                    merged_windows[-1] = set(group)
                 merged.extend(new_entries)
-                merged_windows.extend(set(group) for _ in new_entries)
                 logger.debug(
                     f"Not merging {last.get('category')!r} and "
                     f"{current.get('category')!r} (different resolved "
@@ -2083,7 +2076,6 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
                 )
                 continue
             note_fold(last, current)
-            merged_windows[-1].add(current_window)
             # Merge: extend end time if current goes further
             if current['end'] > last['end']:
                 inherit_edge(last, current, 'end')
@@ -2091,6 +2083,8 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
                 invalidate_word_timed_edges(last)
                 if current.get('end_text'):
                     last['end_text'] = current['end_text']
+                if current.get('_window_idx') is not None:
+                    last['_window_idx'] = current['_window_idx']
             # Reason and sponsor stay a pair from the more confident member (equal: longer reason), so a
             # partial window's vague "continues in next window" note never overrides the complete detection.
             current_confidence = current.get('confidence', 0)
@@ -2107,7 +2101,6 @@ def deduplicate_window_ads(all_ads: list[dict], merge_threshold: float = 5.0,
                 last['confidence'] = current['confidence']
         else:
             merged.append(current.copy())
-            merged_windows.append({current_window})
 
     if len(merged) < len(all_ads):
         logger.info(f"Window deduplication: {len(all_ads)} -> {len(merged)} ads")
