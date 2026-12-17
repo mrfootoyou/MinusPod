@@ -156,7 +156,7 @@ def _offline_queue_target_resolver(settings_db):
         podcast_row = settings_db.get_podcast_row(slug)
         episode_row = settings_db.get_episode(slug, episode_id)
         rerun_mode = (episode_row or {}).get('reprocess_mode')
-        mode = resolve_processing_mode(podcast_row, episode_row)
+        mode = resolve_processing_mode(podcast_row, episode_row, db=settings_db)
         if resolve_run_lane(podcast_row, episode_row) == LANE_LIGHT:
             return []
         if service == DEFER_SERVICE_LLM:

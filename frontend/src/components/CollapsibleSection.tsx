@@ -5,6 +5,7 @@ import { useSettingsBulkCollapse } from '../context/SettingsBulkCollapseContext'
 import { useSettingsSectionTarget } from '../context/SettingsSectionTargetContext';
 import { revealSection } from '../utils/revealSection';
 import ChevronCaret from './ChevronCaret';
+import { SECTION_MODE_BADGES } from '../pages/settings/sectionModes';
 import { focusRing } from './fieldStyles';
 import { cardTitle, subHeading } from './pageStyles';
 
@@ -75,6 +76,7 @@ function CollapsibleSection({
 }: CollapsibleSectionProps) {
   const subsection = variant === 'subsection';
   const resolvedKey = storageKey || `settings-section-${title.toLowerCase().replace(/\s+/g, '-')}`;
+  const modeBadge = !subsection ? SECTION_MODE_BADGES[resolvedKey] : undefined;
 
   const [isOpen, setIsOpen] = useLocalStorageState<boolean>(resolvedKey, defaultOpen);
   const openState = isOpen || forceOpen;
@@ -190,9 +192,21 @@ function CollapsibleSection({
           aria-expanded={expanded}
           className={`flex-1 min-w-0 text-left ${subsection ? 'flex min-h-11 flex-col items-start justify-center sm:min-h-0' : ''} ${focusRing}`}
         >
-          {subsection
-            ? <h3 className={subHeading}>{title}</h3>
-            : <h2 className={cardTitle}>{title}</h2>}
+          {subsection ? (
+            <h3 className={subHeading}>{title}</h3>
+          ) : (
+            <div className="flex items-center flex-wrap gap-2">
+              <h2 className={cardTitle}>{title}</h2>
+              {modeBadge && (
+                <span
+                  title={modeBadge.title}
+                  className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-full whitespace-nowrap bg-muted text-secondary-foreground"
+                >
+                  {modeBadge.label}
+                </span>
+              )}
+            </div>
+          )}
           {subtitle && expanded && (
             <p className="text-sm text-muted-foreground mt-0.5">{subtitle}</p>
           )}

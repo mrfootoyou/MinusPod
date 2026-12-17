@@ -373,7 +373,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
     # Effective mode: a per-episode pass-through override (#746) wins over the
     # feed mode, whose precedence is passthrough > skip-detection > keep-content >
     # cue_only > standard. Branches below check the resolved mode, not raw columns.
-    processing_mode = resolve_processing_mode(podcast_settings, episode_data)
+    processing_mode = resolve_processing_mode(podcast_settings, episode_data, db=db)
 
     # Pass-through (#521): the feed opted out of processing entirely. Full and AI
     # reprocesses also land here while the toggle is on; the per-episode Recut

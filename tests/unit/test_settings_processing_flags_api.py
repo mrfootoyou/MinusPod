@@ -83,6 +83,33 @@ def test_processing_defaults_round_trip_through_settings_api(app_client):
     db.set_setting('chapters_mode', 'auto', is_default=False)
 
 
+def test_default_processing_mode_round_trip_and_validation(app_client):
+    """defaultProcessingMode persists via settings API, updates feeds default, and validates."""
+    db = get_database()
+    _authed(app_client)
+    headers = _csrf_headers(app_client)
+    try:
+        assert app_client.get('/api/v1/settings').get_json()['defaultProcessingMode'] == 'standard'
+
+        bad = app_client.put(
+            '/api/v1/settings/ad-detection',
+            json={'defaultProcessingMode': 'cue_only'},
+            headers=headers,
+        )
+        assert bad.status_code == 400
+
+        res = app_client.put(
+            '/api/v1/settings/ad-detection',
+            json={'defaultProcessingMode': 'single_pass'},
+            headers=headers,
+        )
+        assert res.status_code == 200
+        assert app_client.get('/api/v1/settings').get_json()['defaultProcessingMode'] == 'single_pass'
+        assert db.get_setting('default_processing_mode') == 'single_pass'
+    finally:
+        db.set_setting('default_processing_mode', 'standard', is_default=False)
+
+
 def test_skip_second_pass_rejects_non_boolean_without_changing_setting(app_client):
     db = get_database()
     db.set_setting('skip_second_pass', 'false', is_default=False)

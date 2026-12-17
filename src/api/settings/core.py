@@ -35,6 +35,7 @@ from config import (
     EPISODE_LOG_RETENTION_DAYS_MIN, EPISODE_LOG_RETENTION_DAYS_MAX,
     resolve_download_history_retention_days,
     resolve_adaptive_refresh,
+    resolve_default_processing_mode,
     resolve_dormant_feed_days,
     resolve_segment_category_actions_map,
     resolve_community_sync_categories,
@@ -823,6 +824,7 @@ def _build_settings_payload():
         # Whether the resolved provider can actually run search right now
         # (AddFeed gates its search UI on this, not just a resolved name).
         'podcastSearchReady': search_provider_ready(),
+        'defaultProcessingMode': resolve_default_processing_mode(db),
         'openrouterBaseUrl': OPENROUTER_BASE_URL,
         'whisperBackend': _sv('whisper_backend', whisper_backend),
         'whisperApiBaseUrl': _sv('whisper_api_base_url', whisper_api_base_url),

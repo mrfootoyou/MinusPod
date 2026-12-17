@@ -22,6 +22,7 @@ import SearchResults from '../components/SearchResults';
 import type { SearchResultRow } from '../components/SearchResults';
 import { useUnifiedSearch } from '../hooks/useUnifiedSearch';
 import { useLocalStorageState } from '../hooks/useLocalStorageState';
+import { useDefaultProcessingMode } from '../hooks/useDefaultProcessingMode';
 import { useOutsideClick } from '../hooks/useOutsideClick';
 import { feedSortDirection, FeedSortBy, DASHBOARD_SORT_KEY, DEFAULT_FEED_SORT } from '../utils/feedSort';
 import { Pagination } from '../components/Pagination';
@@ -74,6 +75,7 @@ function Dashboard() {
   const [opmlExportOpen, setOpmlExportOpen] = useState(false);
 
   const { readPage, write } = useUrlParams(DASHBOARD_PARAM_DEFAULTS, { resetKey: 'page' });
+  const defaultProcessingMode = useDefaultProcessingMode();
   // Last page count the server reported; clamps the URL page so a shrunken list never strands the pager.
   const [knownPages, setKnownPages] = useState<number | undefined>(undefined);
   const feedsPage = readPage('page', knownPages);
@@ -398,6 +400,7 @@ function Dashboard() {
               onRefresh={handleRefresh}
               onDelete={handleDelete}
               isRefreshing={refreshingSlug === feed.slug}
+              defaultProcessingMode={defaultProcessingMode}
             />
           ))}
         </div>
@@ -410,6 +413,7 @@ function Dashboard() {
               onRefresh={handleRefresh}
               onDelete={handleDelete}
               isRefreshing={refreshingSlug === feed.slug}
+              defaultProcessingMode={defaultProcessingMode}
             />
           ))}
         </div>

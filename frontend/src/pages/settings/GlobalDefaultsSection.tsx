@@ -1,10 +1,11 @@
 import CollapsibleSection from '../../components/CollapsibleSection';
 import { LOW_AD_YIELD_ACTION_LABELS } from '../../utils/lowAdYield';
-import type { EpisodeLogLevel, LowAdYieldAction } from '../../api/types';
+import type { EpisodeLogLevel, LowAdYieldAction, ProcessingMode } from '../../api/types';
 import { AUTO_PROCESS_WINDOW, FEED_ADD_BACKFILL } from '../../api/types';
 import NumberInput, { parseInteger } from '../../components/NumberInput';
 import ToggleSwitch from '../../components/ToggleSwitch';
 import PodpingServersSection from './PodpingServersSection';
+import { PROCESSING_MODE_LABELS } from '../feeds/processingMode';
 import { selectBase, labelBase } from '../../components/fieldStyles';
 
 interface GlobalDefaultsSectionProps {
@@ -50,6 +51,8 @@ interface GlobalDefaultsSectionProps {
   onTextRecurrenceHintsChange: (enabled: boolean) => void;
   differentialFetchMode: 'auto' | 'on' | 'off';
   onDifferentialFetchModeChange: (mode: 'auto' | 'on' | 'off') => void;
+  defaultProcessingMode?: ProcessingMode;
+  onDefaultProcessingModeChange?: (mode: 'standard' | 'single_pass') => void;
 }
 
 function GlobalDefaultsSection({
@@ -95,6 +98,8 @@ function GlobalDefaultsSection({
   onTextRecurrenceHintsChange,
   differentialFetchMode,
   onDifferentialFetchModeChange,
+  defaultProcessingMode = 'standard',
+  onDefaultProcessingModeChange = () => {},
 }: GlobalDefaultsSectionProps) {
   return (
     <CollapsibleSection
@@ -102,6 +107,24 @@ function GlobalDefaultsSection({
       subtitle="Applied to every feed unless overridden on the feed's own settings."
     >
       <div className="space-y-6">
+        <div>
+          <label htmlFor="defaultProcessingMode" className={labelBase}>
+            Default processing mode
+          </label>
+          <select
+            id="defaultProcessingMode"
+            value={defaultProcessingMode === 'single_pass' ? 'single_pass' : 'standard'}
+            onChange={(e) => onDefaultProcessingModeChange(e.target.value as 'standard' | 'single_pass')}
+            className={`w-full ${selectBase}`}
+            aria-describedby="defaultProcessingMode-help"
+          >
+            <option value="standard">{PROCESSING_MODE_LABELS.standard}</option>
+            <option value="single_pass">{PROCESSING_MODE_LABELS.single_pass}</option>
+          </select>
+          <p id="defaultProcessingMode-help" className="mt-2 text-sm text-muted-foreground">
+            Applied to feeds without a per-feed processing mode override.
+          </p>
+        </div>
         <div>
           <label htmlFor="differentialFetchMode" className={labelBase}>
             Cross-fetch differential default

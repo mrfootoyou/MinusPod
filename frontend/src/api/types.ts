@@ -568,6 +568,8 @@ interface ProcessingRunStats {
   verificationSkipped?: boolean | null;
   // Cue-only mode: the run cut only from cue templates, no LLM call.
   cueOnly?: boolean;
+  // Single-pass (Lite) mode: single full-episode strict-schema LLM pass.
+  singlePass?: boolean;
   // Cue-only mode with transcription skipped: no transcript, chapters, or subtitles.
   transcriptionSkipped?: boolean;
   // Explicitly records that normalization was disabled for this run.
@@ -1241,6 +1243,7 @@ export interface Settings {
   podcastSearchProvider: SettingValue;
   // Whether podcastSearchProvider's resolved value can actually run search.
   podcastSearchReady: boolean;
+  defaultProcessingMode?: ProcessingMode;
   openrouterBaseUrl: string;
   retentionDays: number;
   stageTunables: StageTunables;
@@ -1577,6 +1580,7 @@ export interface UpdateSettingsPayload {
   skipSecondPass?: boolean;
   transcriptDifferentialEnabled?: boolean;
   differentialFetchMode?: 'auto' | 'on' | 'off';
+  defaultProcessingMode?: 'standard' | 'single_pass';
   adChaptersIncludeHeld?: boolean;
   adChapterTitleFormat?: string;
   adChapterHeldTitleFormat?: string;

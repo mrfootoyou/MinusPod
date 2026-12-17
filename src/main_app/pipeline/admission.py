@@ -169,7 +169,7 @@ def _active_phases_for_admission(slug: str, episode_id: str | None = None,
         # A light run (pass-through or standalone recut) makes no LLM call.
         if resolve_run_lane(podcast_row, episode_row) == LANE_LIGHT:
             return {}
-        mode = resolve_processing_mode(podcast_row, episode_row)
+        mode = resolve_processing_mode(podcast_row, episode_row, db=settings_db)
         if mode in (PROCESSING_MODE_SKIP_DETECTION, PROCESSING_MODE_CUE_ONLY):
             # Both modes skip detection, review and verification outright, so
             # chapters is the only phase left that can reach an LLM.

@@ -662,3 +662,19 @@ describe('GlobalDefaultsSection: adaptive refresh', () => {
     expect(onChange).toHaveBeenLastCalledWith(120);
   });
 });
+
+describe('GlobalDefaultsSection: default processing mode', () => {
+  it('defaults to standard and reports changes to single_pass', async () => {
+    const onChange = vi.fn();
+    render(
+      <Harness
+        onCommit={() => {}}
+        overrides={{ defaultProcessingMode: 'standard', onDefaultProcessingModeChange: onChange }}
+      />,
+    );
+    const select = screen.getByLabelText('Default processing mode') as HTMLSelectElement;
+    expect(select.value).toBe('standard');
+    await userEvent.setup().selectOptions(select, 'single_pass');
+    expect(onChange).toHaveBeenCalledWith('single_pass');
+  });
+});

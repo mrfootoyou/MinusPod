@@ -1337,8 +1337,11 @@ function Settings() {
   // Single-field tunable saves (e.g. Ollama context window) commit immediately.
   const tunableMutation = useMutation({
     mutationFn: (payload: UpdateSettingsPayload) => updateSettings(payload),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['settings'] });
+      if ('defaultProcessingMode' in variables) {
+        queryClient.invalidateQueries({ queryKey: ['feeds'] });
+      }
     },
   });
 
@@ -1626,6 +1629,8 @@ function Settings() {
         onTextRecurrenceHintsChange={(v) => tunableMutation.mutate({ textRecurrenceHints: v })}
         differentialFetchMode={(settings?.differentialFetchMode?.value ?? settings?.defaults?.differentialFetchMode ?? 'auto') as 'auto' | 'on' | 'off'}
         onDifferentialFetchModeChange={(v) => tunableMutation.mutate({ differentialFetchMode: v })}
+        defaultProcessingMode={settings?.defaultProcessingMode}
+        onDefaultProcessingModeChange={(v) => tunableMutation.mutate({ defaultProcessingMode: v })}
       />
 
       <SettingsGroupHeader title="Integrations" />

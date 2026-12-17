@@ -48,6 +48,23 @@ export const PROCESSING_MODE_LABELS: Record<ProcessingMode, string> = {
   cue_only: 'Cue-only (cut from audio cue templates, no LLM) (experimental)',
 };
 
+export const PROCESSING_MODE_SHORT_LABELS: Record<ProcessingMode, string> = {
+  standard: 'Standard',
+  single_pass: 'Single-pass (Lite)',
+  keep_content: 'Keep content',
+  skip_detection: 'No detection',
+  passthrough: 'Pass-through',
+  cue_only: 'Cue-only',
+};
+
+export function processingModeOptionLabel(
+  mode: ProcessingMode,
+  defaultMode?: ProcessingMode,
+): string {
+  const label = PROCESSING_MODE_LABELS[mode];
+  return defaultMode && mode === defaultMode ? `${label} (default)` : label;
+}
+
 export const PROCESSING_MODE_ORDER: ProcessingMode[] = ['standard', 'single_pass', 'keep_content', 'skip_detection', 'passthrough', 'cue_only'];
 
 // cue_only needs cue templates, which a feed only has after creation.

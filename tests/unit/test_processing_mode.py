@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from config import (
+    DETECTION_MODE_BLACKLIST,
     DETECTION_MODE_KEEP_CONTENT,
     PROCESSING_MODE_KEEP_CONTENT,
     PROCESSING_MODE_PASSTHROUGH,
@@ -30,6 +31,8 @@ from config import (
     DETECTION_MODE_SINGLE_PASS,
     CUE_ONLY_SAFETY_HOLD_NEW,
     CUE_ONLY_SAFETY_AUTO_CUT,
+    DEFAULT_PROCESSING_MODE_SETTING,
+    resolve_default_processing_mode,
     resolve_feed_processing_mode,
     resolve_processing_mode,
     resolve_skip_transcription,
@@ -677,3 +680,70 @@ class TestSinglePassModeResolution:
                                 'verification_skipped': True})
         assert out['singlePass'] is True
         assert out['verificationSkipped'] is True
+
+
+class TestDefaultProcessingModeSetting:
+    @staticmethod
+    def _db_with(value):
+        return MagicMock(get_setting=MagicMock(
+            side_effect=lambda k, default=None: value if k == DEFAULT_PROCESSING_MODE_SETTING else default
+        ))
+
+    def test_missing_db_unset_or_invalid_setting_defaults_to_standard(self):
+        assert resolve_default_processing_mode() == PROCESSING_MODE_STANDARD
+        assert resolve_default_processing_mode(None) == PROCESSING_MODE_STANDARD
+        assert resolve_feed_processing_mode(None) == PROCESSING_MODE_STANDARD
+        assert resolve_feed_processing_mode({'detection_mode': None}) == PROCESSING_MODE_STANDARD
+
+        for bad in (None, '', 'bogus', 'keep_content', 'cue_only', 'passthrough'):
+            db = self._db_with(bad)
+            assert resolve_default_processing_mode(db) == PROCESSING_MODE_STANDARD
+            assert resolve_feed_processing_mode(None, db=db) == PROCESSING_MODE_STANDARD
+
+    def test_single_pass_setting_applies_when_feed_has_no_override(self):
+        db = self._db_with('  SINGLE_PASS ')
+        assert resolve_default_processing_mode(db) == PROCESSING_MODE_SINGLE_PASS
+        assert resolve_feed_processing_mode(None, db=db) == PROCESSING_MODE_SINGLE_PASS
+        assert resolve_feed_processing_mode({}, db=db) == PROCESSING_MODE_SINGLE_PASS
+        row = {'passthrough_enabled': 0, 'skip_ad_detection': 0, 'detection_mode': None}
+        assert resolve_feed_processing_mode(row, db=db) == PROCESSING_MODE_SINGLE_PASS
+        assert resolve_processing_mode(row, None, db=db) == PROCESSING_MODE_SINGLE_PASS
+
+    def test_explicit_feed_overrides_beat_single_pass_setting(self):
+        db = self._db_with('single_pass')
+        assert resolve_feed_processing_mode(
+            {'passthrough_enabled': 0, 'skip_ad_detection': 0,
+             'detection_mode': DETECTION_MODE_BLACKLIST},
+            db=db,
+        ) == PROCESSING_MODE_STANDARD
+        assert resolve_feed_processing_mode(
+            {'detection_mode': DETECTION_MODE_KEEP_CONTENT}, db=db,
+        ) == PROCESSING_MODE_KEEP_CONTENT
+        assert resolve_feed_processing_mode(
+            {'detection_mode': DETECTION_MODE_CUE_ONLY}, db=db,
+        ) == PROCESSING_MODE_CUE_ONLY
+        assert resolve_feed_processing_mode({'passthrough_enabled': 1}, db=db) == PROCESSING_MODE_PASSTHROUGH
+        assert resolve_feed_processing_mode({'skip_ad_detection': 1}, db=db) == PROCESSING_MODE_SKIP_DETECTION
+
+    def test_api_normalization_respects_single_pass_setting(self):
+        from api.feeds import _normalize_processing_mode, _normalize_create_processing_mode
+
+        db = self._db_with('single_pass')
+        std_updates, err = _normalize_processing_mode(PROCESSING_MODE_STANDARD, db=db)
+        assert err is None
+        assert std_updates['detection_mode'] == DETECTION_MODE_BLACKLIST
+        assert resolve_feed_processing_mode(std_updates, db=db) == PROCESSING_MODE_STANDARD
+
+        cleared, err = _normalize_processing_mode(None, db=db)
+        assert err is None
+        assert cleared['detection_mode'] is None
+
+        create_default, err = _normalize_create_processing_mode(PROCESSING_MODE_SINGLE_PASS, db=db)
+        assert err is None and create_default == {}
+
+        create_none, err = _normalize_create_processing_mode(None, db=db)
+        assert err is None and create_none == {}
+
+        create_std, err = _normalize_create_processing_mode(PROCESSING_MODE_STANDARD, db=db)
+        assert err is None
+        assert create_std['detection_mode'] == DETECTION_MODE_BLACKLIST

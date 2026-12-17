@@ -365,3 +365,30 @@ describe('CollapsibleSection body clipping', () => {
     expect(body().className).not.toContain('overflow-hidden');
   });
 });
+
+describe('CollapsibleSection mode applicability badges', () => {
+  it('renders a mode badge with tooltip for mapped card sections, and skips unmapped sections and subsections', () => {
+    const { rerender } = render(
+      <CollapsibleSection title="Ad reviewer">
+        <div>body</div>
+      </CollapsibleSection>,
+    );
+    const badgeText = screen.getByText('Standard only');
+    const badge = badgeText.closest('[title]');
+    expect(badge?.getAttribute('title')).toBe('Skipped in Single-pass (Lite) and Cue-only modes.');
+
+    rerender(
+      <CollapsibleSection title="Appearance">
+        <div>body</div>
+      </CollapsibleSection>,
+    );
+    expect(screen.queryByText('Standard only')).toBeNull();
+
+    rerender(
+      <CollapsibleSection title="Ad reviewer" variant="subsection">
+        <div>body</div>
+      </CollapsibleSection>,
+    );
+    expect(screen.queryByText('Standard only')).toBeNull();
+  });
+});

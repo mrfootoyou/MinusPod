@@ -11,6 +11,7 @@ import { isActionBlocked } from '../utils/processingStage';
 import { applyEpisodeJobState } from '../utils/jobStateCache';
 import { PendingRecutsBar } from './patterns/PendingRecutsBar';
 import { useLocalStorageState } from '../hooks/useLocalStorageState';
+import { useDefaultProcessingMode } from '../hooks/useDefaultProcessingMode';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { SEARCH_DEBOUNCE_MS } from '../hooks/useDebouncedValue';
 import { sortFeeds, FeedSortBy, DASHBOARD_SORT_KEY, DEFAULT_FEED_SORT } from '../utils/feedSort';
@@ -26,6 +27,7 @@ import { fullReprocessTitle } from '../utils/reprocessMenu';
 import { SkeletonPageHeader, SkeletonRows } from '../components/Skeleton';
 import { Pagination } from '../components/Pagination';
 import FeedTypeBadge from '../components/FeedTypeBadge';
+import ProcessingModeBadge from '../components/ProcessingModeBadge';
 import PodpingBadge from '../components/PodpingBadge';
 import { DORMANT_TITLE, feedDisplayTitle, feedHasUpstream, deleteStopsProcessingMessage, refreshReasonText } from '../utils/feedTitle';
 import FeedSettingsPanel from './feeds/FeedSettingsPanel';
@@ -108,6 +110,7 @@ function FeedDetail() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
+  const defaultProcessingMode = useDefaultProcessingMode();
   const [editing, setEditing] = useState<'title' | 'description' | null>(null);
   const [draft, setDraft] = useState('');
 
@@ -604,6 +607,7 @@ function FeedDetail() {
                   {feedDisplayTitle(feed)}
                 </h1>
                 <FeedTypeBadge feedType={feed.feedType} className="mt-1.5" />
+                <ProcessingModeBadge mode={feed.processingMode} defaultMode={defaultProcessingMode} className="mt-1.5" />
                 {feed.titleOverride && (
                   <span className={`${badgeBase} mt-1.5 shrink-0 ${tint.blue}`}>
                     Custom

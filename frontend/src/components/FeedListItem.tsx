@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 
-import { Feed } from '../api/types';
+import { Feed, ProcessingMode } from '../api/types';
 import { feedDisplayTitle, feedHasUpstream } from '../utils/feedTitle';
 import { formatDate } from '../utils/format';
 import Artwork from './Artwork';
@@ -9,6 +9,7 @@ import { feedArtworkSrc } from '../utils/artworkUrl';
 import CopyButton from './CopyButton';
 import FeedStatusSummary from './FeedStatusSummary';
 import FeedTypeBadge from './FeedTypeBadge';
+import ProcessingModeBadge from './ProcessingModeBadge';
 import PodpingBadge from './PodpingBadge';
 import { FeedRefreshMenu, FeedDeleteButton } from './FeedRowActions';
 import { focusRing } from './fieldStyles';
@@ -18,9 +19,10 @@ interface FeedListItemProps {
   onRefresh: (slug: string, options?: { force?: boolean }) => void;
   onDelete: (slug: string) => void;
   isRefreshing?: boolean;
+  defaultProcessingMode?: ProcessingMode;
 }
 
-function FeedListItem({ feed, onRefresh, onDelete, isRefreshing }: FeedListItemProps) {
+function FeedListItem({ feed, onRefresh, onDelete, isRefreshing, defaultProcessingMode }: FeedListItemProps) {
   const artworkUrl = feedArtworkSrc(feed.slug, feed.artworkUrl);
   const hasUpstream = feedHasUpstream(feed);
 
@@ -42,6 +44,7 @@ function FeedListItem({ feed, onRefresh, onDelete, isRefreshing }: FeedListItemP
             {feedDisplayTitle(feed)}
           </Link>
           <FeedTypeBadge feedType={feed.feedType} />
+          <ProcessingModeBadge mode={feed.processingMode} defaultMode={defaultProcessingMode} />
         </div>
         <p className="text-xs text-muted-foreground truncate">
           {feed.episodeCount} episodes

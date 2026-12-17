@@ -47,7 +47,7 @@ import { isSystemOneChapterRoute } from '../settings/systemoneWarnings';
 import { BLOCK_REACH_HELP } from '../settings/AudioCueDetectionSection';
 import { isLlmEnabled } from '../../hooks/useLlmEnabled';
 import { GENERATE_AS_AUTO_NOTE, LlmDisabledNote, LlmGate } from '../settings/LlmGate';
-import { KEEP_CONTENT_DISABLED_NOTE, PROCESSING_MODE_LABELS, PROCESSING_MODE_ORDER, processingModeHint } from './processingMode';
+import { KEEP_CONTENT_DISABLED_NOTE, PROCESSING_MODE_ORDER, processingModeHint, processingModeOptionLabel } from './processingMode';
 
 const rowLabelTopSm = `${rowLabel} sm:pt-0.5`;
 
@@ -930,7 +930,7 @@ function FeedSettingsPanel({ feed, slug }: Props) {
                   >
                     {PROCESSING_MODE_ORDER.map((m) => (
                       <option key={m} value={m} disabled={(m === 'cue_only' && !cueOnlyEligible) || ((m === 'keep_content' || m === 'single_pass') && llmDisabled && processingMode !== m)}>
-                        {PROCESSING_MODE_LABELS[m]}
+                        {processingModeOptionLabel(m, settings?.defaultProcessingMode)}
                       </option>
                     ))}
                   </select>

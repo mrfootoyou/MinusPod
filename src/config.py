@@ -1062,6 +1062,26 @@ PROCESSING_MODE_SINGLE_PASS = 'single_pass'
 # Recorded only: a YouTube run that cut from SponsorBlock marks without the LLM; never a feed setting.
 PROCESSING_MODE_SPONSORBLOCK = 'sponsorblock'
 
+DEFAULT_PROCESSING_MODE_SETTING = 'default_processing_mode'
+DEFAULT_PROCESSING_MODES = (PROCESSING_MODE_STANDARD, PROCESSING_MODE_SINGLE_PASS)
+
+
+def resolve_default_processing_mode(db=None) -> str:
+    """Global default processing mode for feeds with no per-feed override.
+
+    Stored in the ``default_processing_mode`` DB setting ('standard' or 'single_pass');
+    unset, missing db, or unrecognized values fall back to 'standard'.
+    """
+    if not db:
+        return PROCESSING_MODE_STANDARD
+    try:
+        raw = db.get_setting(DEFAULT_PROCESSING_MODE_SETTING)
+    except Exception:
+        return PROCESSING_MODE_STANDARD
+    val = str(raw or '').strip().lower()
+    return val if val in DEFAULT_PROCESSING_MODES else PROCESSING_MODE_STANDARD
+
+
 # Mode line labels for the served processing summary.
 PROCESSING_MODE_LABELS = {
     PROCESSING_MODE_STANDARD: 'Standard',
@@ -1074,15 +1094,15 @@ PROCESSING_MODE_LABELS = {
 }
 
 
-def resolve_feed_processing_mode(podcast_row):
+def resolve_feed_processing_mode(podcast_row, db=None):
     """Effective processing mode from an already-fetched podcasts row.
 
-    Precedence: passthrough > skip_ad_detection > keep_content > cue_only > standard, the pipeline's historical
-    branch order (passthrough returned before the skip check; a skipped detection stage never consulted
-    detection_mode). Like resolve_detection_mode, only the exact 'keep_content' value opts in.
+    Precedence: passthrough > skip_ad_detection > keep_content > cue_only > single_pass >
+    explicit blacklist (standard) > global default (default_processing_mode).
+    Like resolve_detection_mode, only an explicit override opts away from the default.
     """
     if not podcast_row:
-        return PROCESSING_MODE_STANDARD
+        return resolve_default_processing_mode(db)
     if podcast_row.get('passthrough_enabled'):
         return PROCESSING_MODE_PASSTHROUGH
     if podcast_row.get('skip_ad_detection'):
@@ -1093,18 +1113,20 @@ def resolve_feed_processing_mode(podcast_row):
         return PROCESSING_MODE_CUE_ONLY
     if podcast_row.get('detection_mode') == DETECTION_MODE_SINGLE_PASS:
         return PROCESSING_MODE_SINGLE_PASS
-    return PROCESSING_MODE_STANDARD
+    if podcast_row.get('detection_mode') == DETECTION_MODE_BLACKLIST:
+        return PROCESSING_MODE_STANDARD
+    return resolve_default_processing_mode(db)
 
 
-def resolve_processing_mode(podcast_row, episode_row):
+def resolve_processing_mode(podcast_row, episode_row, db=None):
     """Effective mode for one episode from its tri-state passthrough_enabled: 1 forces pass-through (#746),
     0 (an explicit reprocess, #1215) lifts a pass-through feed to the next mode down, NULL inherits the feed."""
     flag = episode_row.get('passthrough_enabled') if episode_row else None
     if flag == 1:
         return PROCESSING_MODE_PASSTHROUGH
-    mode = resolve_feed_processing_mode(podcast_row)
+    mode = resolve_feed_processing_mode(podcast_row, db=db)
     if mode == PROCESSING_MODE_PASSTHROUGH and flag == 0:
-        return resolve_feed_processing_mode({**podcast_row, 'passthrough_enabled': 0})
+        return resolve_feed_processing_mode({**podcast_row, 'passthrough_enabled': 0}, db=db)
     return mode
 
 

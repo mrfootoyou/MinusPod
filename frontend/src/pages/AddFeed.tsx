@@ -18,7 +18,7 @@ import { badgeBase, tint } from '../components/badgeStyles';
 import DraftNumberInput, { parseOptionalNumber } from '../components/DraftNumberInput';
 import { btnBase, btnLg, btnPrimary, btnSecondary, btnGhost, touchTarget } from '../components/buttonStyles';
 import { focusRing, inputBase, selectBase, textareaBase, labelBase, fileInputBase } from '../components/fieldStyles';
-import { CREATE_PROCESSING_MODES, KEEP_CONTENT_DISABLED_NOTE, PROCESSING_MODE_LABELS } from './feeds/processingMode';
+import { CREATE_PROCESSING_MODES, KEEP_CONTENT_DISABLED_NOTE, processingModeOptionLabel } from './feeds/processingMode';
 import { isLlmEnabled } from '../hooks/useLlmEnabled';
 import { IS_DEMO } from '../demo/flag';
 import { DemoExplainer } from '../components/DemoExplainer';
@@ -520,7 +520,7 @@ function AddFeed() {
   const [autoProcessOverride, setAutoProcessOverride] = useState<boolean | null>(null);
   const [maxEpisodes, setMaxEpisodes] = useState<string>('');
   const [onlyExposeProcessedEpisodes, setOnlyExposeProcessedEpisodes] = useState<boolean | null>(null);
-  const [processingMode, setProcessingMode] = useState<ProcessingMode>('standard');
+  const [processingModeOverride, setProcessingModeOverride] = useState<ProcessingMode | null>(null);
 
   // Search state
   const [searchResults, setSearchResults] = useState<PodcastSearchResult[]>([]);
@@ -555,6 +555,8 @@ function AddFeed() {
   const searchAvailable = settings?.podcastSearchReady ?? false;
   const youtubeEnabled = settings?.youtubeEnabled?.value ?? false;
   const showYoutubeDisabled = isYouTube && !!settings && !youtubeEnabled;
+  const processingMode: ProcessingMode =
+    processingModeOverride ?? settings?.defaultProcessingMode ?? 'standard';
 
   // Existing feeds for "already added" detection
   const { data: feedsData } = useQuery({ ...feedsQueryOptions, select: (r) => r.feeds });
@@ -905,12 +907,12 @@ function AddFeed() {
               <select
                 id="processingMode"
                 value={processingMode}
-                onChange={(e) => setProcessingMode(e.target.value as ProcessingMode)}
+                onChange={(e) => setProcessingModeOverride(e.target.value as ProcessingMode)}
                 className={`${selectBase} w-full`}
                 aria-describedby={llmOff ? 'processingMode-llm-disabled' : undefined}
               >
                 {CREATE_PROCESSING_MODES.map((m) => (
-                  <option key={m} value={m} disabled={(m === 'keep_content' || m === 'single_pass') && llmOff}>{PROCESSING_MODE_LABELS[m]}</option>
+                  <option key={m} value={m} disabled={(m === 'keep_content' || m === 'single_pass') && llmOff}>{processingModeOptionLabel(m, settings?.defaultProcessingMode)}</option>
                 ))}
               </select>
               {llmOff && (

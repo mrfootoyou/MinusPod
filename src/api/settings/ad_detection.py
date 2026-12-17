@@ -42,6 +42,7 @@ from config import (
     USER_AGENT_MAX_LENGTH, validate_user_agent,
     resolve_segment_category_actions_map,
     valid_ad_chapter_title_format,
+    DEFAULT_PROCESSING_MODES, DEFAULT_PROCESSING_MODE_SETTING,
 )
 import community_consent
 from artwork_watermark import BADGE_POSITIONS
@@ -354,6 +355,11 @@ def _validate_processing_defaults_payload(data):
         value = str(data['differentialFetchMode'] or '').strip().lower()
         if value not in ('auto', 'on', 'off'):
             return 'differentialFetchMode must be auto, on, or off', 400
+    if 'defaultProcessingMode' in data:
+        value = str(data['defaultProcessingMode'] or '').strip().lower()
+        if value not in DEFAULT_PROCESSING_MODES:
+            return (f"defaultProcessingMode must be one of: "
+                    f"{', '.join(DEFAULT_PROCESSING_MODES)}"), 400
     if 'adAddressingMode' in data:
         value = str(data['adAddressingMode'] or '').strip().lower()
         if value not in ('timestamps', 'segment_ids', 'random'):
@@ -952,6 +958,14 @@ def _apply_processing_flags(db, data):
         if value not in ('auto', 'on', 'off'):
             return error_response('differentialFetchMode must be auto, on, or off', 400)
         db.set_setting('differential_fetch_mode', value, is_default=False)
+
+    if 'defaultProcessingMode' in data:
+        value = str(data['defaultProcessingMode'] or '').strip().lower()
+        if value not in DEFAULT_PROCESSING_MODES:
+            return error_response(
+                f"defaultProcessingMode must be one of: "
+                f"{', '.join(DEFAULT_PROCESSING_MODES)}", 400)
+        db.set_setting(DEFAULT_PROCESSING_MODE_SETTING, value, is_default=False)
 
     notes_changed = False
     for key, setting in (('chaptersInNotes', 'chapters_in_notes'),

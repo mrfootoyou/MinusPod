@@ -597,7 +597,7 @@ def retry_ad_detection(slug, episode_id):
     # Per-episode override included (#746): an episode marked pass-through
     # makes no LLM call even when its feed is on the standard mode.
     episode = db.get_episode(slug, episode_id)
-    mode = resolve_processing_mode(podcast, episode)
+    mode = resolve_processing_mode(podcast, episode, db=db)
     if mode in (PROCESSING_MODE_PASSTHROUGH, PROCESSING_MODE_SKIP_DETECTION,
                 PROCESSING_MODE_CUE_ONLY):
         return error_response(
