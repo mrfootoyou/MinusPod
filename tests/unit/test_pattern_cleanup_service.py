@@ -296,7 +296,7 @@ def test_category_only_review_is_validated_and_suggested(temp_db):
     result, calls = _review(p, _reply(category='cross_promo'))
     assert result['action'] == 'keep'
     assert result['category'] == 'cross_promo'
-    assert 'Category on record: sponsor' in calls[0]['prompt']
+    assert '**Category on record**: sponsor' in calls[0]['prompt']
     suggestions = pattern_cleanup._suggestions_for(p, [], result)
     assert [(item['kind'], item['payload']) for item in suggestions] == [
         ('category', {'category': 'cross_promo'}),
@@ -2159,3 +2159,45 @@ def test_run_stops_quietly_when_the_provider_becomes_none_mid_run(temp_db, live_
     record_failure.assert_not_called()
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
     assert len(patterns) == 3
+
+
+def test_validate_review_accepts_singular_reason_and_legacy_reasons(temp_db):
+    p = _pattern(temp_db)
+    v_single = pattern_cleanup.validate_review(p, {'action': 'keep', 'confidence': 0.9, 'reason': 'Clean sponsor read.'})
+    v_legacy = pattern_cleanup.validate_review(p, {'action': 'keep', 'confidence': 0.9, 'reasons': ['Legacy item']})
+    assert v_single['reasons'] == ['Clean sponsor read.']
+    assert v_legacy['reasons'] == ['Legacy item']
+
+
+def test_system_prompt_renders_output_format_and_matches_single_pass_categories(temp_db):
+    from config import SEGMENT_CATEGORIES
+    from single_pass_detector import SINGLE_PASS_SYSTEM_PROMPT
+
+    temp_db.set_setting('pattern_cleanup_prompt', '<!-- hidden_note -->\n' + pattern_cleanup.DEFAULT_PATTERN_CLEANUP_PROMPT)
+    rendered = pattern_cleanup._system_prompt(temp_db)
+    assert 'hidden_note' not in rendered
+    assert '## Output Format' in rendered
+    assert '{output_format}' not in rendered
+    assert '{examples}' not in rendered
+    for cat in SEGMENT_CATEGORIES:
+        line_prefix = f'- `{cat}`:'
+        cleanup_line = next(l for l in rendered.splitlines() if l.startswith(line_prefix))
+        detect_line = next(l for l in SINGLE_PASS_SYSTEM_PROMPT.splitlines() if l.startswith(line_prefix))
+        assert cleanup_line == detect_line
+
+
+def test_review_schema_is_strict_and_aligned():
+    from config import SEGMENT_CATEGORIES
+    from cleanup_shared import MAX_REASON_CHARS
+
+    schema = pattern_cleanup.REVIEW_SCHEMA
+    assert schema['additionalProperties'] is False
+    assert set(schema['required']) == set(schema['properties'].keys())
+    assert schema['properties']['category']['enum'] == [*SEGMENT_CATEGORIES, None]
+    assert schema['properties']['reason'] == {'type': 'string', 'maxLength': MAX_REASON_CHARS}
+    assert schema['properties']['contamination_reason']['maxLength'] == MAX_REASON_CHARS
+
+    piece_schema = schema['properties']['pieces']['items']
+    assert piece_schema['additionalProperties'] is False
+    assert set(piece_schema['required']) == set(piece_schema['properties'].keys())
+    assert piece_schema['properties']['category']['enum'] == [*SEGMENT_CATEGORIES, None]
