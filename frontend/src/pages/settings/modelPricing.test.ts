@@ -96,7 +96,7 @@ describe('verification pricing applicability', () => {
     expect(verificationPricingEnabled(true, [{ processingMode: 'standard', skipSecondPass: null }])).toBe(false);
   });
 
-  it.each(['passthrough', 'skip_detection', 'cue_only'] as const)('omits verification for %s feeds', (processingMode) => {
+  it.each(['passthrough', 'skip_detection', 'cue_only', 'single_pass'] as const)('omits verification for %s feeds', (processingMode) => {
     expect(verificationPricingEnabled(true, [{ processingMode, skipSecondPass: false }])).toBe(false);
   });
 });

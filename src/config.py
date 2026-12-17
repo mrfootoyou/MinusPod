@@ -1143,6 +1143,7 @@ KEEP_CONTENT_MAX_SINGLE_AD_SECONDS = 420.0  # absolute cap: one cut longer than 
 DETECTION_MODE_BLACKLIST = 'blacklist'
 DETECTION_MODE_KEEP_CONTENT = 'keep_content'
 DETECTION_MODE_CUE_ONLY = 'cue_only'
+DETECTION_MODE_SINGLE_PASS = 'single_pass'
 DETECTION_MODES = (DETECTION_MODE_BLACKLIST, DETECTION_MODE_KEEP_CONTENT)
 
 
@@ -1169,6 +1170,7 @@ PROCESSING_MODE_SKIP_DETECTION = 'skip_detection'
 PROCESSING_MODE_KEEP_CONTENT = 'keep_content'
 PROCESSING_MODE_STANDARD = 'standard'
 PROCESSING_MODE_CUE_ONLY = 'cue_only'
+PROCESSING_MODE_SINGLE_PASS = 'single_pass'
 # Recorded only: a YouTube run that cut from SponsorBlock marks without the LLM; never a feed setting.
 PROCESSING_MODE_SPONSORBLOCK = 'sponsorblock'
 # Recorded only: a YouTube run that cut from saved patterns while SponsorBlock had no marks yet; never a feed setting.
@@ -1181,6 +1183,7 @@ PROCESSING_MODE_LABELS = {
     PROCESSING_MODE_SKIP_DETECTION: 'Transcript and chapters only',
     PROCESSING_MODE_PASSTHROUGH: 'Pass-through',
     PROCESSING_MODE_CUE_ONLY: 'Cue-only',
+    PROCESSING_MODE_SINGLE_PASS: 'Single-pass (Lite)',
     PROCESSING_MODE_SPONSORBLOCK: 'SponsorBlock',
     PROCESSING_MODE_PATTERNS: 'Known ads only',
 }
@@ -1203,6 +1206,8 @@ def resolve_feed_processing_mode(podcast_row):
         return PROCESSING_MODE_KEEP_CONTENT
     if podcast_row.get('detection_mode') == DETECTION_MODE_CUE_ONLY:
         return PROCESSING_MODE_CUE_ONLY
+    if podcast_row.get('detection_mode') == DETECTION_MODE_SINGLE_PASS:
+        return PROCESSING_MODE_SINGLE_PASS
     return PROCESSING_MODE_STANDARD
 
 
@@ -1256,6 +1261,9 @@ PROCESSING_MODE_COLUMN_UPDATES = {
     PROCESSING_MODE_CUE_ONLY: {
         'passthrough_enabled': 0, 'skip_ad_detection': 0,
         'detection_mode': DETECTION_MODE_CUE_ONLY},
+    PROCESSING_MODE_SINGLE_PASS: {
+        'passthrough_enabled': 0, 'skip_ad_detection': 0,
+        'detection_mode': DETECTION_MODE_SINGLE_PASS},
 }
 
 

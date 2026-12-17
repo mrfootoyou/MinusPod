@@ -7,6 +7,10 @@ export const PROCESSING_MODE_HINTS: Record<ProcessingMode, { text: string; warni
     text: 'Detects ads with the model and cuts them out. The default for most feeds.',
     warning: false,
   },
+  single_pass: {
+    text: 'Single full-episode LLM pass with strict JSON schema and historical sponsor priors. Skips sliding windows, heuristics, reviewer, and pass-2 verification.',
+    warning: false,
+  },
   keep_content: {
     text: 'Removes everything the model does not mark as show content. For feeds with '
       + 'unrecognizable inserted ads. Safety checks revert to normal removal when the '
@@ -37,18 +41,20 @@ export const PROCESSING_MODE_HINTS: Record<ProcessingMode, { text: string; warni
 
 export const PROCESSING_MODE_LABELS: Record<ProcessingMode, string> = {
   standard: 'Standard (detect and cut ads)',
+  single_pass: 'Single-pass (Lite)',
   keep_content: 'Keep content only (experimental)',
   skip_detection: 'Skip ad detection (transcripts and chapters only)',
   passthrough: 'Pass-through (serve upstream audio untouched)',
   cue_only: 'Cue-only (cut from audio cue templates, no LLM) (experimental)',
 };
 
-export const PROCESSING_MODE_ORDER: ProcessingMode[] = ['standard', 'keep_content', 'skip_detection', 'passthrough', 'cue_only'];
+export const PROCESSING_MODE_ORDER: ProcessingMode[] = ['standard', 'single_pass', 'keep_content', 'skip_detection', 'passthrough', 'cue_only'];
 
 // cue_only needs cue templates, which a feed only has after creation.
 export const CREATE_PROCESSING_MODES = PROCESSING_MODE_ORDER.filter((m) => m !== 'cue_only');
 
 const KEEP_CONTENT_NONE_NOTE = 'Keep content runs as Standard while the LLM provider is set to None.';
+const SINGLE_PASS_NONE_NOTE = 'Single-pass (Lite) requires an LLM provider and produces no cuts while the LLM provider is set to None.';
 const STANDARD_NONE_TEXT = 'Cuts ads found by text patterns, audio fingerprints and SponsorBlock marks. Cues and cross-fetch only assist.';
 export const KEEP_CONTENT_DISABLED_NOTE = `Keep content only is unavailable. ${LLM_DISABLED_REASON}`;
 
@@ -56,6 +62,7 @@ export const KEEP_CONTENT_DISABLED_NOTE = `Keep content only is unavailable. ${L
 export function processingModeHint(mode: ProcessingMode, llmEnabled: boolean): { text: string; warning: boolean } {
   if (llmEnabled) return PROCESSING_MODE_HINTS[mode];
   if (mode === 'keep_content') return { text: KEEP_CONTENT_NONE_NOTE, warning: false };
+  if (mode === 'single_pass') return { text: SINGLE_PASS_NONE_NOTE, warning: false };
   if (mode === 'standard') return { text: STANDARD_NONE_TEXT, warning: false };
   return PROCESSING_MODE_HINTS[mode];
 }

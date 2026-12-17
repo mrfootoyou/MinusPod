@@ -33,6 +33,7 @@ def run_stats_to_api(stats):
         'detectionSkipped': stats.get('detection_skipped'),
         'verificationSkipped': stats.get('verification_skipped'),
         'cueOnly': stats.get('cue_only'),
+        'singlePass': stats.get('single_pass'),
         'transcriptionSkipped': stats.get('transcription_skipped'),
         'normalizationSkipped': stats.get('normalization_skipped'),
         'audioAnalysisSkipped': stats.get('audio_analysis_skipped'),

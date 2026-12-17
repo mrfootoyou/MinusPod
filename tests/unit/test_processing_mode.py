@@ -26,6 +26,8 @@ from config import (
     PROCESSING_MODE_STANDARD,
     PROCESSING_MODE_CUE_ONLY,
     DETECTION_MODE_CUE_ONLY,
+    PROCESSING_MODE_SINGLE_PASS,
+    DETECTION_MODE_SINGLE_PASS,
     CUE_ONLY_SAFETY_HOLD_NEW,
     CUE_ONLY_SAFETY_AUTO_CUT,
     resolve_feed_processing_mode,
@@ -649,3 +651,29 @@ class TestRefineAndValidateHeuristicRollGating:
         result, rolls = self._call()
         rolls.assert_called_once()
         assert result == ([], [])
+
+
+class TestSinglePassModeResolution:
+    def test_detection_mode_single_pass_resolves(self):
+        row = {'passthrough_enabled': None, 'skip_ad_detection': None,
+               'detection_mode': DETECTION_MODE_SINGLE_PASS}
+        assert resolve_feed_processing_mode(row) == PROCESSING_MODE_SINGLE_PASS
+
+    def test_passthrough_and_skip_shadow_single_pass(self):
+        base = {'detection_mode': DETECTION_MODE_SINGLE_PASS}
+        assert resolve_feed_processing_mode(
+            {**base, 'passthrough_enabled': 1}) == PROCESSING_MODE_PASSTHROUGH
+        assert resolve_feed_processing_mode(
+            {**base, 'skip_ad_detection': 1}) == PROCESSING_MODE_SKIP_DETECTION
+
+    def test_single_pass_round_trips_through_encoder(self):
+        from config import PROCESSING_MODE_COLUMN_UPDATES
+        updates = PROCESSING_MODE_COLUMN_UPDATES[PROCESSING_MODE_SINGLE_PASS]
+        assert resolve_feed_processing_mode(updates) == PROCESSING_MODE_SINGLE_PASS
+
+    def test_run_stats_to_api_carries_single_pass_flag(self):
+        from episode_runs import run_stats_to_api
+        out = run_stats_to_api({'mode': 'auto', 'single_pass': True,
+                                'verification_skipped': True})
+        assert out['singlePass'] is True
+        assert out['verificationSkipped'] is True
