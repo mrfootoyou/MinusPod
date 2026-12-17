@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { Feed } from '../api/types';
+import { Feed, ProcessingMode } from '../api/types';
 import { DORMANT_TITLE, feedDisplayTitle, feedHasUpstream } from '../utils/feedTitle';
 import { formatDate } from '../utils/format';
 import Artwork from './Artwork';
@@ -9,6 +9,7 @@ import CopyButton from './CopyButton';
 import RemoteFeedQrButton from './RemoteFeedQrButton';
 import FeedStatusSummary from './FeedStatusSummary';
 import FeedTypeBadge from './FeedTypeBadge';
+import ProcessingModeBadge from './ProcessingModeBadge';
 import PodpingBadge from './PodpingBadge';
 import { FeedRefreshMenu, FeedDeleteButton } from './FeedRowActions';
 import { focusRing } from './fieldStyles';
@@ -19,9 +20,10 @@ interface FeedCardProps {
   onRefresh: (slug: string, options?: { force?: boolean }) => void;
   onDelete: (slug: string) => void;
   isRefreshing?: boolean;
+  defaultProcessingMode?: ProcessingMode;
 }
 
-function FeedCard({ feed, onRefresh, onDelete, isRefreshing }: FeedCardProps) {
+function FeedCard({ feed, onRefresh, onDelete, isRefreshing, defaultProcessingMode }: FeedCardProps) {
   const artworkUrl = feedArtworkSrc(feed.slug, feed.artworkUrl);
   const hasUpstream = feedHasUpstream(feed);
   const total = feed.episodeCount;
@@ -50,6 +52,7 @@ function FeedCard({ feed, onRefresh, onDelete, isRefreshing }: FeedCardProps) {
               {feedDisplayTitle(feed)}
             </Link>
             <FeedTypeBadge feedType={feed.feedType} />
+            <ProcessingModeBadge mode={feed.processingMode} defaultMode={defaultProcessingMode} />
           </div>
           <p className="text-sm text-muted-foreground mt-1">
             {feed.episodeCount} episodes

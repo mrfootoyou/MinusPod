@@ -20,6 +20,7 @@ import { Skeleton, SkeletonRows, SkeletonStatCards } from '../components/Skeleto
 import SearchResults from '../components/SearchResults';
 import type { SearchResultRow } from '../components/SearchResults';
 import { useUnifiedSearch } from '../hooks/useUnifiedSearch';
+import { useDefaultProcessingMode } from '../hooks/useDefaultProcessingMode';
 import { useUiPref } from '../utils/uiPrefs';
 import { useOutsideClick } from '../hooks/useOutsideClick';
 import { feedSortDirection } from '../utils/feedSort';
@@ -65,6 +66,7 @@ function Dashboard() {
   const [opmlExportOpen, setOpmlExportOpen] = useState(false);
 
   const { readPage, write } = useUrlParams(DASHBOARD_PARAM_DEFAULTS, { resetKey: 'page' });
+  const defaultProcessingMode = useDefaultProcessingMode();
   // Last page count the server reported; clamps the URL page so a shrunken list never strands the pager.
   const [knownPages, setKnownPages] = useState<number | undefined>(undefined);
   const feedsPage = readPage('page', knownPages);
@@ -389,6 +391,7 @@ function Dashboard() {
               onRefresh={handleRefresh}
               onDelete={handleDelete}
               isRefreshing={refreshingSlug === feed.slug}
+              defaultProcessingMode={defaultProcessingMode}
             />
           ))}
         </div>
@@ -401,6 +404,7 @@ function Dashboard() {
               onRefresh={handleRefresh}
               onDelete={handleDelete}
               isRefreshing={refreshingSlug === feed.slug}
+              defaultProcessingMode={defaultProcessingMode}
             />
           ))}
         </div>

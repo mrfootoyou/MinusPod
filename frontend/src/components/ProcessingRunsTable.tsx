@@ -287,6 +287,7 @@ function runNotes(run: EpisodeProcessingRun, feedType?: string): string[] {
     s?.detectionSkipped ? 'No ad detection' : null,
     s?.verificationSkipped ? 'No verification' : null,
     s?.cueOnly ? 'Cue-only' : null,
+    s?.singlePass ? 'Single-pass (Lite)' : null,
     s?.transcriptionSkipped ? 'No transcript' : null,
     failoverNote(run),
   ].filter((n): n is string => !!n);

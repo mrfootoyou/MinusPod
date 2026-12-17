@@ -424,6 +424,16 @@ describe('ProcessingRunsTable', () => {
     expect(table.getByText('No transcript')).toBeTruthy();
   });
 
+  it('marks a single-pass run in notes', () => {
+    const table = renderTable([{
+      ...skipVerificationRun,
+      stats: { ...skipVerificationRun.stats, singlePass: true },
+    }]);
+    expect(table.queryByText('Single-pass (Lite)')).toBeNull();
+    fireEvent.click(table.getByRole('button', { name: /show notes for run/i }));
+    expect(table.getByText('Single-pass (Lite)')).toBeTruthy();
+  });
+
   it('notes which targets ran on failover', () => {
     const table = renderTable([{
       ...statsRun,

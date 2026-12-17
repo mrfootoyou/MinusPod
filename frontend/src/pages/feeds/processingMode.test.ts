@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PROCESSING_MODE_HINTS, processingModeHint } from './processingMode';
+import { PROCESSING_MODE_HINTS, PROCESSING_MODE_LABELS, processingModeHint, processingModeOptionLabel } from './processingMode';
 
 describe('processingModeHint', () => {
   it('leaves every hint alone when a provider is set', () => {
@@ -27,5 +27,19 @@ describe('processingModeHint', () => {
       text: 'Single-pass (Lite) requires an LLM provider and produces no cuts while the LLM provider is set to None.',
       warning: false,
     });
+  });
+});
+
+describe('processingModeOptionLabel', () => {
+  it('omits (default) when defaultMode is not provided', () => {
+    expect(processingModeOptionLabel('standard')).toBe(PROCESSING_MODE_LABELS.standard);
+    expect(processingModeOptionLabel('single_pass')).toBe(PROCESSING_MODE_LABELS.single_pass);
+  });
+
+  it('appends (default) only to the active default mode', () => {
+    expect(processingModeOptionLabel('standard', 'standard')).toBe(`${PROCESSING_MODE_LABELS.standard} (default)`);
+    expect(processingModeOptionLabel('single_pass', 'standard')).toBe(PROCESSING_MODE_LABELS.single_pass);
+    expect(processingModeOptionLabel('single_pass', 'single_pass')).toBe(`${PROCESSING_MODE_LABELS.single_pass} (default)`);
+    expect(processingModeOptionLabel('standard', 'single_pass')).toBe(PROCESSING_MODE_LABELS.standard);
   });
 });

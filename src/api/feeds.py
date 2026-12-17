@@ -40,9 +40,10 @@ from config import (
     differential_fetch_effective,
     apply_ad_chapter_compat, ad_chapter_compat_view,
     resolve_differential_fetch_mode, resolve_show_notes_chapters,
-    resolve_feed_processing_mode, skip_transcription_error,
+    resolve_feed_processing_mode, resolve_default_processing_mode, skip_transcription_error,
     resolve_max_ad_duration_confirmed,
     resolve_segment_category_actions_map,
+    DETECTION_MODE_BLACKLIST,
     PROCESSING_MODE_STANDARD,
     PROCESSING_MODE_CUE_ONLY,
     PROCESSING_MODE_COLUMN_UPDATES,
@@ -301,26 +302,32 @@ def _normalize_detection_mode(value):
     return None, f"detectionMode must be one of: {', '.join(DETECTION_MODES)}"
 
 
-def _normalize_processing_mode(value):
+def _normalize_processing_mode(value, db=None):
     """Validate a writable processingMode and return its column updates."""
     if value in (None, ''):
-        value = PROCESSING_MODE_STANDARD
+        return dict(PROCESSING_MODE_COLUMN_UPDATES[PROCESSING_MODE_STANDARD]), None
     if isinstance(value, str) and value in PROCESSING_MODE_COLUMN_UPDATES:
-        return dict(PROCESSING_MODE_COLUMN_UPDATES[value]), None
+        updates = dict(PROCESSING_MODE_COLUMN_UPDATES[value])
+        if (value == PROCESSING_MODE_STANDARD
+                and resolve_default_processing_mode(db) != PROCESSING_MODE_STANDARD):
+            updates['detection_mode'] = DETECTION_MODE_BLACKLIST
+        return updates, None
     return None, (f"processingMode must be one of: "
                   f"{', '.join(sorted(PROCESSING_MODE_COLUMN_UPDATES))}")
 
 
-def _normalize_create_processing_mode(value):
+def _normalize_create_processing_mode(value, db=None):
     """Validate processingMode for feed creation; cue_only needs templates a new feed lacks."""
     if value == PROCESSING_MODE_CUE_ONLY:
         return None, ("processingMode cue_only cannot be set when adding a feed; "
                       "add the feed, then enable it from its cue templates")
-    mode_updates, err = _normalize_processing_mode(value)
+    mode_updates, err = _normalize_processing_mode(value, db=db)
     if err:
         return None, err
-    # A new row already has standard's column values.
-    return mode_updates if value not in (None, '', PROCESSING_MODE_STANDARD) else {}, None
+    # Leaving detection_mode NULL inherits the global default processing mode.
+    if value in (None, '') or value == resolve_default_processing_mode(db):
+        return {}, None
+    return mode_updates, None
 
 
 def _cue_only_templates_ok(db, podcast):
@@ -1024,7 +1031,7 @@ def _podcast_base_json(podcast, feed_url, db, feed_auth_key, global_actions=None
             podcast.get('segment_category_actions')),
         'segmentOverrideActions': _deserialize_json_map(
             podcast.get('segment_override_actions')),
-        'processingMode': resolve_feed_processing_mode(podcast),
+        'processingMode': resolve_feed_processing_mode(podcast, db=db),
         'cueOnlySafety': podcast.get('cue_only_safety'),
         **_cue_override_fields(podcast),
         'sourceUrl': podcast['source_url'],
@@ -1519,7 +1526,7 @@ def _add_youtube_feed(data, db):
             return error_response(err, 400)
     mode_updates = {}
     if 'processingMode' in data:
-        mode_updates, err = _normalize_create_processing_mode(data['processingMode'])
+        mode_updates, err = _normalize_create_processing_mode(data['processingMode'], db=db)
         if err:
             return error_response(err, 400)
     try:
@@ -1700,7 +1707,7 @@ def add_feed():
 
     mode_updates = {}
     if 'processingMode' in data:
-        mode_updates, mode_err = _normalize_create_processing_mode(data['processingMode'])
+        mode_updates, mode_err = _normalize_create_processing_mode(data['processingMode'], db=db)
         if mode_err:
             return error_response(mode_err, 400)
 
@@ -2319,7 +2326,7 @@ def update_feed(slug):
             return error_response(
                 f"processingMode cannot be combined with {', '.join(legacy)}; "
                 f"send one or the other", 400)
-        mode_updates, mode_err = _normalize_processing_mode(data['processingMode'])
+        mode_updates, mode_err = _normalize_processing_mode(data['processingMode'], db=db)
         if mode_err:
             return error_response(mode_err, 400)
         if data['processingMode'] == PROCESSING_MODE_CUE_ONLY:
@@ -2504,7 +2511,7 @@ def update_feed(slug):
     if data.get('skipTranscription'):
         # Effective mode and pattern after this PATCH: in-flight writes win.
         effective = data.get('processingMode') if 'processingMode' in data else \
-            resolve_feed_processing_mode(podcast)
+            resolve_feed_processing_mode(podcast, db=db)
         pattern = updates['description_trim_pattern'] if 'description_trim_pattern' in updates \
             else (podcast or {}).get('description_trim_pattern')
         skip_error = skip_transcription_error(effective, pattern)

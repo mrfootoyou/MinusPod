@@ -27,7 +27,7 @@ vi.mock('../api/feeds', () => ({
   deleteFeed: vi.fn(),
   reprocessEpisode: vi.fn(),
 }));
-vi.mock('../api/settings', () => ({ exportOpml: vi.fn() }));
+vi.mock('../api/settings', () => ({ exportOpml: vi.fn(), getSettings: vi.fn().mockResolvedValue({}) }));
 vi.mock('../api/search', () => ({ search: vi.fn() }));
 
 afterEach(cleanup);
