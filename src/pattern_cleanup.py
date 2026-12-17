@@ -22,7 +22,10 @@ from brand_matchers import count_brand_occurrences, get_sponsor_row_or_stub, nor
 from config import SEGMENT_CATEGORIES
 from rapidfuzz import fuzz
 
-from database import Database
+from database import (
+    DEFAULT_PATTERN_CLEANUP_PROMPT, PATTERN_CLEANUP_PROMPT_OUTPUT_FORMAT,
+    Database,
+)
 from database.error_text import redact_error
 from database.pattern_cleanup import CLEANUP_STATS_KINDS
 from database.settings import registry_default
@@ -39,7 +42,7 @@ from pattern_audio import (
     unresolved_audio_outcomes,
 )
 from cleanup_shared import (
-    MAX_REASONS, MAX_TOKENS, MIN_CONFIDENCE, NEW_PATTERNS_TRIGGER, PHASE, SCHEDULED_TRIGGERS,
+    MAX_REASON_CHARS, MAX_REASONS, MAX_TOKENS, MIN_CONFIDENCE, NEW_PATTERNS_TRIGGER, PHASE, SCHEDULED_TRIGGERS,
     NEW_PATTERN_MAX_WAIT_S, auto_apply_in_effect,
     PatternCleanupCallError, SuggestionNotFoundError, SuggestionStaleError, SuggestionStateError,
     clamped_int as _clamped_int, next_invalid_marker, norm_name as _norm, short as _short,
@@ -64,6 +67,10 @@ from utils.pattern_catalog import invalidate_pattern_catalog_scope
 from utils.pattern_edit import edit_state
 from utils.pattern_merge import is_own, split_origin
 from utils.pattern_similarity import canonicalize_for_dedupe, similarity
+from utils.prompt import (
+    finalize_prompt, format_prompt_code_block, render_prompt,
+    strip_comments_from_prompt,
+)
 from utils.time import parse_iso_utc, utc_now, utc_now_iso
 
 logger = logging.getLogger('podcast.pattern_cleanup')
@@ -120,23 +127,29 @@ REVIEW_SCHEMA = {
         "text": {"type": ["string", "null"]},
         "sponsor": {"type": ["string", "null"]},
         "category": {"type": ["string", "null"], "enum": [*SEGMENT_CATEGORIES, None]},
+        "reason": {"type": "string", "maxLength": MAX_REASON_CHARS},
         "pieces": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string"}, "sponsor": {"type": "string"},
+                    "text": {"type": "string"},
+                    "sponsor": {"type": "string"},
                     "category": {"type": ["string", "null"], "enum": [*SEGMENT_CATEGORIES, None]},
                 },
-                "required": ["text", "sponsor"],
+                "required": ["text", "sponsor", "category"],
+                "additionalProperties": False,
             },
         },
         "contaminated": {"type": "boolean"},
-        "contamination_reason": {"type": ["string", "null"]},
+        "contamination_reason": {"type": ["string", "null"], "maxLength": MAX_REASON_CHARS},
         "confidence": {"type": "number"},
-        "reasons": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["action", "confidence"],
+    "required": [
+        "action", "text", "sponsor", "category", "reason", "pieces",
+        "contaminated", "contamination_reason", "confidence",
+    ],
+    "additionalProperties": False,
 }
 
 
@@ -153,7 +166,17 @@ def unused_days_setting(db) -> int:
 
 
 def _system_prompt(db) -> str:
-    return db.get_setting('pattern_cleanup_prompt') or registry_default('pattern_cleanup_prompt')
+    prompt = (
+        db.get_setting('pattern_cleanup_prompt')
+        or registry_default('pattern_cleanup_prompt')
+        or DEFAULT_PATTERN_CLEANUP_PROMPT
+    )
+    prompt = render_prompt(
+        strip_comments_from_prompt(prompt),
+        output_format=strip_comments_from_prompt(PATTERN_CLEANUP_PROMPT_OUTPUT_FORMAT),
+        examples='',
+    )
+    return finalize_prompt(prompt)
 
 
 def _decode_list(value) -> list:
@@ -498,7 +521,9 @@ def validate_review(pattern: dict, raw: dict, sponsors=None, *, trim_min_words: 
         logger.info("pattern_cleanup: pattern %s review dropped at confidence %.2f", pid, confidence)
         return None
     contaminated = raw.get('contaminated') is True
-    raw_reasons = raw.get('reasons') if isinstance(raw.get('reasons'), list) else []
+    raw_reasons = raw.get('reasons', raw.get('reason'))
+    if not isinstance(raw_reasons, list):
+        raw_reasons = [raw_reasons] if raw_reasons else []
     reasons = [r for r in map(_short, raw_reasons) if r][:MAX_REASONS]
     verdict = {
         'action': 'keep', 'text': None, 'sponsor': None, 'category': None, 'pieces': [],
@@ -564,15 +589,41 @@ def validate_review(pattern: dict, raw: dict, sponsors=None, *, trim_min_words: 
 
 def _user_prompt(pattern: dict, context: str | None) -> str:
     sponsor = prompt_sponsor_name(pattern.get('sponsor'), pattern.get('sponsor_origin'))
-    body = (f"Sponsor on record: {sponsor or 'unknown'}\n"
-            f"Category on record: {pattern.get('category') or 'uncategorized'}\n\n"
-            f"Pattern text:\n<<<\n{pattern.get('text_template') or ''}\n>>>\n\n")
-    if not sponsor and pattern.get('category') in NAMEABLE_CATEGORIES:
-        body += ('No sponsor is on record. If the text names the advertiser or the show being promoted, '
-                 'use action "rename" and return that name as sponsor.\n\n')
-    if context:
-        return body + f"Transcript context:\n<<<\n{context}\n>>>"
-    return body + "No transcript context is available; judge from the pattern text alone."
+    # body = (f"Sponsor on record: {sponsor or 'unknown'}\n"
+    #         f"Category on record: {pattern.get('category') or 'uncategorized'}\n\n"
+    #         f"Pattern text:\n<<<\n{pattern.get('text_template') or ''}\n>>>\n\n")
+    # if not sponsor and pattern.get('category') in NAMEABLE_CATEGORIES:
+    #     body += ('No sponsor is on record. If the text names the advertiser or the show being promoted, '
+    #              'use action "rename" and return that name as sponsor.\n\n')
+    # if context:
+    #     return body + f"Transcript context:\n<<<\n{context}\n>>>"
+    # return body + "No transcript context is available; judge from the pattern text alone."    sponsor = prompt_sponsor_name(pattern.get('sponsor'), pattern.get('sponsor_origin'))
+    category = pattern.get('category') or '<missing - update if inferred from text>'
+    sponsor_line = (
+        '<missing - update if found in text>'
+        if not sponsor and category in NAMEABLE_CATEGORIES
+        else sponsor or '<n/a>'
+    )
+    context_block = (
+        "\n"
+        "The following text provides up to 45s of leading and trailing context. "
+        "The segment being reviewed is delimited by `[[` and `]]`.\n"
+        "\n"
+        "> **Important:** Use this context ONLY to understand where the segment "
+        "fits in the flow of the conversation; DO NOT use context for trimming "
+        "or splitting purposes.\n"
+        "\n"
+        f"{format_prompt_code_block(context)}"
+    ) if context else '<not available>'
+    prompt = (
+        "Review the following segment and provide your verdict.\n"
+        "\n"
+        f"**Category on record**: {category}\n"
+        f"**Sponsor on record**: {sponsor_line}\n"
+        f"**Text**:\n{format_prompt_code_block(pattern.get('text_template') or '')}"
+        f"**Transcript Context**: {context_block}"
+    )
+    return finalize_prompt(prompt)
 
 
 def review_pattern(pattern: dict, context: str | None, *, live: LiveRoute,

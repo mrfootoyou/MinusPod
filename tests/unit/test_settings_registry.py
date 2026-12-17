@@ -49,7 +49,7 @@ SEED_SNAPSHOT = {
     'audio_bitrate': '128k',
     'audio_encoder_compression_level': 'default',
     'chapter_prompt': ('sha256', '775fa7d9ed7bbd75b45d7b0471519c9e5f6142e8aa5ae1ff979f4f7492407fe5'),
-    'pattern_cleanup_prompt': ('sha256', '9afdc1f10e265d421a8d39f04ff0a13e00275ac436aa51517c2b3a7d2213f145'),
+    'pattern_cleanup_prompt': ('sha256', '6caff49f520be2dc1f8bf8c7a945de66f0e1315f2be134e78fde6f533114b20a'),
     'audio_normalize_enabled': 'false',
     'audio_replacement_sound_enabled': 'true',
     'audio_mp3_stream_copy_enabled': 'false',

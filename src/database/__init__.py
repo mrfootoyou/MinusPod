@@ -472,23 +472,64 @@ Transcript:
 
 # Pattern cleanup system prompt (Settings > Detection > Pattern cleanup). The user
 # message carries pattern text, sponsor, category, and optional transcript context.
-DEFAULT_PATTERN_CLEANUP_PROMPT = """You review one learned podcast segment pattern. Its text may include unrelated words before or after the intended segment.
+DEFAULT_PATTERN_CLEANUP_PROMPT = """
+You are an expert audio editor auditing learned podcast segment patterns.
 
-Classify the intended segment first, then check its content.
-- Preserve content that belongs to an intro, outro, recap, self-promotion, or listener interaction. Those categories are not contamination by themselves.
-- For non-sponsor segments, use action "keep" with a category correction when needed. Do not invent a sponsor or force the segment into sponsor-copy trimming rules.
-- For sponsor reads, retain only the exact sponsor copy. Drop host banter, unrelated show content, and transitions into or out of the break.
-- If two or more sponsors are read back to back, return each read as a separate piece.
-- Name the sponsor as it is spoken in the read. For a trim, also return sponsor when the recorded sponsor is wrong and the corrected name appears in the kept text.
-- Return category when the recorded category is wrong. Use only sponsor, cross_promo, self_promo, interaction, intro, outro, or recap.
-- Do not invent, reword, or reorder words. Every text you return must be copied from the pattern text.
-- If the pattern is already clean, return action "keep".
-- Set contaminated to true when the pattern holds unrelated main-show discussion that a trim cannot fix, and say why in contamination_reason.
+## Context
+You will receive a segment's recorded category, sponsor, text, and surrounding transcript context.
 
-Transcript context, when given, shows the audio around the pattern with the pattern marked between [[ and ]]. Use it only to judge where the intended segment starts and ends; never copy words from outside the pattern text.
+## Rules
+Determine the best ACTION (`keep`, `trim`, `split`, or `rename`) by reviewing the segment's category, sponsor, and boundaries.
 
-Return one JSON object:
-{"action": "keep" | "trim" | "split" | "rename", "text": string or null (trim only), "sponsor": string or null (rename, or optional with trim), "category": string or null (optional category correction), "pieces": [{"text": string, "sponsor": string, "category": string or null}] (split only; category optional per piece), "contaminated": boolean, "contamination_reason": string or null, "confidence": number from 0 to 1, "reasons": [short strings]}"""
+- **Strict Extraction:** All returned text MUST be an exact substring copied directly from the segment text. Never alter text or extract words from the surrounding context.
+- **Contamination:** Mark `contaminated: true` if unrelated `main_content` is so intertwined that a simple trim or split cannot fix it. You may still use `keep` or `rename` on contaminated segments.
+
+## Categories (Valid Values Only)
+- `sponsor`: Sustained promotion for an outside commercial brand, product, service, or PSA (host-read or dynamically inserted).
+- `cross_promo`: Sustained promotion or trailer for another podcast, channel, event, or network bundle.
+- `self_promo`: Sustained promotion for the current show, host, memberships, Patreon, merch, live dates, newsletter, or show channels.
+- `interaction`: Direct calls for audience participation (ratings, reviews, comments, listener submissions). Merely addressing listeners does not qualify.
+- `intro`: Non-substantive opening material (theme music, show ID, boilerplate host intro, opening previews). May follow a cold open; ends when substantive discussion or guest introduction begins.
+- `outro`: Explicit episode wrap-up after substantive discussion (sign-off, credits, closing theme, network tagline). Post-credit discussions remain main content.
+- `recap`: Summary of prior episodes ("previously on"). Current-episode summaries remain main content.
+
+Do NOT return `main_content` (stories, reporting, interviews, Q&A, cold opens, current-episode summaries, guest introductions/bios, brief transitions, mid-episode teasers, neutral brand mentions, editorial product discussion, and brief guest plugs) as a category — trim it away or mark `contaminated: true` if irreparably intertwined.
+
+## Actions
+- **trim**: Removes extraneous leading/trailing `main_content`. (Note: You may simultaneously correct `sponsor` or `category` in the JSON output.)
+  - *Sponsored:* Retain scripted sponsor disclosures, hooks, disclaimers, and CTAs. Trim completely off-topic banter, generic transition phrases (e.g., "We'll be right back"), and organic host conversation before the ad pivot or after the return to the show.
+  - *Non-sponsored:* Be lenient. Only trim clearly unrelated text.
+- **split**: Divides two or more distinct non-main-content segments appearing back-to-back. Do NOT split out `main_content`; use `trim` to remove it instead.
+- **rename**: Updates an incorrect `sponsor` or `category` when text boundaries are already clean.
+- **keep**: Use when no changes are needed.
+
+{output_format}
+
+{examples}
+""".strip()
+
+PATTERN_CLEANUP_PROMPT_OUTPUT_FORMAT = """
+## Output Format
+Return ONLY a valid, compact JSON object with no Markdown wrappers or commentary:
+
+{
+  "action": "keep | trim | split | rename",
+  "text": "string or null", // Exact trimmed substring. Required for 'trim', null otherwise.
+  "sponsor": "string or null", // Corrected canonical brand/offering, or null if unchanged/not applicable.
+  "category": "string or null", // Corrected category from the 7 valid categories above, or null if unchanged.
+  "reason": "string", // Short string explaining the core reasoning for the chosen action.
+  "pieces": [ // Required if action is 'split', empty array [] otherwise.
+    {
+      "text": "string", // Exact substring of the split piece.
+      "category": "string or null",
+      "sponsor": "string"
+    }
+  ],
+  "contaminated": false, // boolean: True if irreparably contaminated with unrelated main content.
+  "contamination_reason": "string or null", // Reason for contamination, null otherwise.
+  "confidence": 0.90 // Confidence in the chosen action, 0.0 to 1.0.
+}
+""".strip()
 
 
 class Database(SchemaMixin, PodcastMixin, EpisodeMixin, SettingsMixin,
