@@ -21,4 +21,11 @@ describe('processingModeHint', () => {
       warning: false,
     });
   });
+
+  it('explains single-pass requires an LLM provider under None', () => {
+    expect(processingModeHint('single_pass', false)).toEqual({
+      text: 'Single-pass (Lite) requires an LLM provider and produces no cuts while the LLM provider is set to None.',
+      warning: false,
+    });
+  });
 });

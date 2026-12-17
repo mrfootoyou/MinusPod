@@ -25,6 +25,7 @@ from config import (
     PROCESSING_MODE_SPONSORBLOCK,
     PROCESSING_MODE_SKIP_DETECTION,
     PROCESSING_MODE_CUE_ONLY,
+    PROCESSING_MODE_SINGLE_PASS,
     CUE_ONLY_SAFETY_HOLD_NEW,
     CUE_ONLY_PROVEN_EPISODES,
     REPEAT_STAGE,
@@ -56,6 +57,7 @@ from text_recurrence import find_recurring_spans
 from transcriber.segments import find_loop_runs
 import failover
 import run_context
+import single_pass_detector
 from reprocess_modes import (
     FORCE_TRANSCRIBE_MODES, clear_episode_for_mode,
 )
@@ -563,13 +565,28 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
             run_stats['verification_skipped'] = True
         sponsorblock_only = detection_mode == 'sponsorblock'
         llm_none = llm_disabled()
+        single_pass = (
+            processing_mode == PROCESSING_MODE_SINGLE_PASS and not sponsorblock_only
+        )
+        if single_pass:
+            run_stats['single_pass'] = True
+            run_stats['verification_skipped'] = True
+            if llm_none:
+                db.upsert_episode(slug, episode_id, ad_detection_status='failed')
+                raise ValueError(
+                    "Single-pass mode requires an LLM provider (currently set to none)"
+                )
         llm_off = cue_only or sponsorblock_only or llm_none
         if llm_none:
             run_stats['verification_skipped'] = True
         detection_off = detection_mode == 'skip'
         # SponsorBlock-only marks are cut as given; nothing reads the signals.
-        audio_analysis_skipped = sponsorblock_only and not cue_only
-        processed_mode = PROCESSING_MODE_SPONSORBLOCK if audio_analysis_skipped else processing_mode
+        # Single-pass skips audio analysis and all heuristic side-channels.
+        audio_analysis_skipped = (sponsorblock_only and not cue_only) or single_pass
+        processed_mode = (
+            PROCESSING_MODE_SPONSORBLOCK if (sponsorblock_only and not cue_only)
+            else processing_mode
+        )
         run_stats['audio_analysis_skipped'] = audio_analysis_skipped
         run_stats['processed_mode'] = processed_mode
         try:
@@ -606,7 +623,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
 
         # Stage 1a: upstream transcript differential (best effort, bounded fetch).
         transcript_spans = []
-        if not (detection_off or chapter_trim_markers):
+        if not (detection_off or chapter_trim_markers or single_pass):
             transcript_diff = signals._run_transcript_diff(
                 slug, episode_id, episode_data, segments, run_stats, podcast=podcast_settings,
                 download_outcome=transcribe_outcome,
@@ -631,7 +648,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
         # Both stages want the original's template cues; audio analysis owns
         # the scan and the differential waits for its result.
         primary_cue_future = Future()
-        if not (detection_off or chapter_trim_markers):
+        if not (detection_off or chapter_trim_markers or single_pass):
             # Stamp from the main thread BEFORE the worker starts: all status
             # stamps stay on the main thread, so the pass1 ordering 22 -> 25
             # is monotonic and an abandoned worker never stamps another job.
@@ -760,6 +777,52 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                     chapter_markers=chapter_trim_markers, hold_for_review=hold_for_review,
                     description_trim=((podcast_settings or {}).get('description_trim_pattern'),
                                       (podcast_settings or {}).get('description_trim_mode')))
+            elif single_pass:
+                segment_actions = db.resolve_segment_actions(slug, podcast=podcast_settings)
+                recut._log_segment_action_map(slug, episode_id, segment_actions, podcast_settings)
+                max_ad_duration_override, cue_gate_enabled = None, False
+                _reserve_provider()
+                provider_attempted = True
+                with common._measure_run_stage('detection'):
+                    common._publish_status('update_job_stage', slug, episode_id, "pass1:detecting", 50)
+                    ad_result = single_pass_detector.detect_episode(
+                        ctx, segments,
+                        db=db, sponsor_service=sponsor_service, ad_detector=ad_detector,
+                        progress_callback=detection_progress_callback,
+                        cancel_event=cancel_event,
+                    )
+                storage.save_ads_json(slug, episode_id, ad_result, pass_number=1)
+                if ad_result.get('status') == 'failed':
+                    error_msg = ad_result.get('error', 'Unknown error')
+                    audio_logger.error(f"[{slug}:{episode_id}] Single-pass detection failed: {error_msg}")
+                    detect.raise_typed_detection_error(slug, episode_id, ad_result)
+                    db.upsert_episode(slug, episode_id, ad_detection_status='failed')
+                    raise Exception(f"Ad detection failed: {error_msg}")
+                db.upsert_episode(slug, episode_id, ad_detection_status='success')
+                first_pass_ads = detect._exclude_opening_ads(
+                    ad_result.get('ads', []), opening_exclusion_seconds)
+                _check_cancel(cancel_event, slug, episode_id)
+                first_pass_count = len(first_pass_ads)
+                run_stats['stage_hits'] = {
+                    'fingerprint': 0,
+                    'text_pattern': 0,
+                    'differential': 0,
+                    'transcript_differential': 0,
+                    'llm': first_pass_count,
+                    'episode_repeat': 0,
+                }
+                run_stats['detected'] = first_pass_count
+
+                keep_ads, candidate_ads = keep_rules._partition_keep_ads(
+                    first_pass_ads.copy(), segment_actions, keep_override)
+                ads_to_remove, all_ads_with_validation = single_pass_detector.filter_single_pass_candidates(
+                    candidate_ads,
+                    false_positives=detection_corrections[0],
+                    min_cut_confidence=min_cut_confidence,
+                    hold_for_review=hold_for_review,
+                    segment_actions=segment_actions,
+                )
+                storage.save_combined_ads(slug, episode_id, all_ads_with_validation)
             else:
                 # Learned positional prior (issue #360 experiment, off by
                 # default); consumed by detection and validation only.
@@ -935,7 +998,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
             user_trim_ranges = user_trimmed_keep_ranges(user_corrections[1] or [])
             pass1_user_rejects = review._pass1_user_rejects(user_corrections[0], user_trim_ranges)
             pass1_hard = [*keep_ads, *pass1_user_rejects]
-            if detection_mode == 'normal' and not llm_off:
+            if detection_mode == 'normal' and not llm_off and not single_pass:
                 with common._measure_run_stage('refine_validate'):
                     ads_to_remove, all_ads_with_validation = review._run_ad_reviewer(
                         slug, episode_id, podcast_id, ads_to_remove,
@@ -956,9 +1019,10 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
             pass1_reviewer_rejects = reject_barriers(all_ads_with_validation, user_corrections[1])
 
             # Once per episode, after every add-back and merge: holds weakly evidenced cuts that remove too much.
-            ads_to_remove = cuts._hold_high_cut_share(
-                ads_to_remove, all_ads_with_validation, episode_duration,
-                resolve_max_uncorroborated_cut_share(db), tag=f"[{slug}:{episode_id}]")
+            if not single_pass:
+                ads_to_remove = cuts._hold_high_cut_share(
+                    ads_to_remove, all_ads_with_validation, episode_duration,
+                    resolve_max_uncorroborated_cut_share(db), tag=f"[{slug}:{episode_id}]")
 
             # Fold keep-action markers back into the saved marker list now
             # that the validator and reviewer are done with pass 1; they were
@@ -971,7 +1035,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                 keep_rules._learn_from_kept_ads(slug, episode_id, keep_ads, segments, audio_path)
 
             # Community timestamps are authoritative: no boundary sweeps on SponsorBlock-only cuts.
-            if not sponsorblock_only:
+            if not sponsorblock_only and not single_pass:
                 # No reviewer verdict decided an inserted slot's end: stop it where show speech resumes.
                 ads_to_remove = cuts._cap_slot_ends_at_resumed_speech(
                     slug, episode_id, ads_to_remove, all_ads_with_validation,
@@ -1027,11 +1091,12 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                 keep_override)
 
             # Reviewer and tail sweeps may have moved a short ask; pull it back to sentence edges.
-            ads_to_remove = detect._clamp_short_asks(
-                ads_to_remove, segments, masters=all_ads_with_validation)
+            if not single_pass:
+                ads_to_remove = detect._clamp_short_asks(
+                    ads_to_remove, segments, masters=all_ads_with_validation)
 
             # After every sweep and approval so none can pull the block edges back; saved markers follow.
-            if not sponsorblock_only:
+            if not sponsorblock_only and not single_pass:
                 cuts._anchor_cue_blocks(
                     slug, episode_id, podcast_id, ads_to_remove, all_ads_with_validation,
                     audio_analysis_result,
@@ -1091,7 +1156,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                 m for m in all_ads_with_validation
                 if is_keep_like(m.get('action_applied'))
             ]
-            verification_skipped = detection_off or skip_second_pass or llm_off
+            verification_skipped = detection_off or skip_second_pass or llm_off or single_pass
             if skip_second_pass and not skip_detection:
                 audio_logger.info(
                     f"[{slug}:{episode_id}] Verification pass skipped (configured setting)")

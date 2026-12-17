@@ -6,11 +6,12 @@ import threading
 from flask import request
 from api import (
     api, limiter, log_request, json_response, error_response,
-    get_database, get_storage, get_status_service,
+    get_database, get_sponsor_service, get_storage, get_status_service,
 )
 from config import (
     episode_matches_feed_filters, is_keep_like, is_pending_review, normalize_segment_category, resolve_processing_mode, DEFAULT_SEGMENT_ACTION,
     PROCESSING_MODE_PASSTHROUGH, PROCESSING_MODE_SKIP_DETECTION, PROCESSING_MODE_CUE_ONLY,
+    PROCESSING_MODE_SINGLE_PASS,
 )
 from database.episodes import EPISODE_FRESH_START
 from database.podcasts import is_local_feed, is_youtube_feed
@@ -21,7 +22,12 @@ from database.queue import (
     compute_queue_priority, PENDING_QUEUE_LIMIT,
     QUEUE_PRIORITY_MAX, QUEUE_PRIORITY_MIN,
 )
-from llm_client import start_episode_token_tracking, get_episode_token_totals, llm_disabled
+from llm_client import (
+    LLMDisabledError,
+    get_episode_token_totals,
+    llm_disabled,
+    start_episode_token_tracking,
+)
 import run_context
 from processing_schedule import schedule_state
 from reprocess_modes import (
@@ -597,6 +603,10 @@ def retry_ad_detection(slug, episode_id):
         return error_response(
             f'Processing mode is {mode}; LLM ad detection is disabled '
             f'for this episode', 409)
+    if mode == PROCESSING_MODE_SINGLE_PASS and llm_disabled():
+        raise LLMDisabledError(
+            'Processing mode is single_pass, which requires an LLM provider; '
+            'LLM provider is currently set to none')
 
     if not episode:
         return error_response('Episode not found', 404)
@@ -626,14 +636,32 @@ def retry_ad_detection(slug, episode_id):
 
         from ad_detector import AdDetector
         ad_detector = AdDetector()
-        # No positional_prior_hint here (issue #360): the stored transcript
-        # is post-cut for processed episodes, so original-timeline hint
-        # times would misdirect the model, the same reason pass 2 skips it.
-        ad_result = ad_detector.process_transcript(
-            segments, podcast_name, episode.get('title', 'Unknown'), slug, episode_id,
-            podcast_id=slug,  # Pass slug as podcast_id for pattern matching
-            skip_llm=llm_disabled(),
-        )
+        if mode == PROCESSING_MODE_SINGLE_PASS:
+            from main_app.episode_context import EpisodeContext
+            import single_pass_detector
+            ep_ctx = EpisodeContext(
+                slug=slug,
+                episode_id=episode_id,
+                podcast_name=podcast_name,
+                episode_title=episode.get('title', 'Unknown'),
+                podcast_id=podcast.get('id'),
+                podcast_description=podcast.get('description') or None,
+                detection_notes=podcast.get('detection_notes'),
+                episode_description=episode.get('description'),
+            )
+            ad_result = single_pass_detector.detect_episode(
+                ep_ctx, segments,
+                db=db, sponsor_service=get_sponsor_service(), ad_detector=ad_detector,
+            )
+        else:
+            # No positional_prior_hint here (issue #360): the stored transcript
+            # is post-cut for processed episodes, so original-timeline hint
+            # times would misdirect the model, the same reason pass 2 skips it.
+            ad_result = ad_detector.process_transcript(
+                segments, podcast_name, episode.get('title', 'Unknown'), slug, episode_id,
+                podcast_id=slug,  # Pass slug as podcast_id for pattern matching
+                skip_llm=llm_disabled(),
+            )
 
         ad_detection_status = ad_result.get('status', 'failed')
 

@@ -910,7 +910,7 @@ function AddFeed() {
                 aria-describedby={llmOff ? 'processingMode-llm-disabled' : undefined}
               >
                 {CREATE_PROCESSING_MODES.map((m) => (
-                  <option key={m} value={m} disabled={m === 'keep_content' && llmOff}>{PROCESSING_MODE_LABELS[m]}</option>
+                  <option key={m} value={m} disabled={(m === 'keep_content' || m === 'single_pass') && llmOff}>{PROCESSING_MODE_LABELS[m]}</option>
                 ))}
               </select>
               {llmOff && (

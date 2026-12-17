@@ -79,6 +79,17 @@ class TestRequiredProvidersHonorsMode:
         assert _required_providers_for_admission(
             SLUG, EP, snapshot=FULL_SNAPSHOT) == [('provider-b', 'primary')]
 
+    def test_single_pass_excludes_review_and_verification_providers(self, feed):
+        _set_mode('single_pass')
+        snapshot = _snapshot(
+            detection='provider-a',
+            review='provider-r',
+            verification='provider-v',
+            chapters='provider-b',
+        )
+        required = set(_required_providers_for_admission(SLUG, EP, snapshot=snapshot))
+        assert required == {('provider-a', 'primary'), ('provider-b', 'primary')}
+
     def test_chapters_off_leaves_a_cue_only_run_needing_nothing(self, feed):
         _set_mode('cue_only')
         db.set_setting('chapters_enabled', 'false')

@@ -71,6 +71,45 @@ def _exclude_opening_ads(ads, seconds):
             or float(ad.get('start', 0)) >= seconds]
 
 
+def raise_typed_detection_error(slug: str, episode_id: str, ad_result: dict) -> None:
+    """Mark detection failed and raise the typed exception corresponding to ``ad_result`` if any."""
+    error_msg = ad_result.get('error', 'Unknown error')
+    # Each typed re-raise below marks the stage failed first; the type is
+    # what _handle_processing_failure routes on.
+    typed = None
+    if ad_result.get('rate_limited_hold'):
+        # Held 429 (#696): defers the episode and pauses the queue until
+        # the provider's reset.
+        typed = ProviderRateLimitedError(
+            f"Ad detection failed: {error_msg}",
+            retry_after_seconds=float(ad_result.get('retry_after_seconds') or 0),
+            provider_key=ad_result.get('provider_key'),
+            credential_slot=ad_result.get('credential_slot'),
+            manual=ad_result.get('manual', False),
+            phase='detection',
+        )
+    elif ad_result.get('connectivity'):
+        # Endpoint unreachable rather than a bad response, so the offline
+        # queue (#482) can defer instead of failing the episode.
+        typed = ServiceUnavailableError('llm', f"Ad detection failed: {error_msg}")
+    elif ad_result.get('limit_exceeded'):
+        # Terminal limit error, not the stringified 429 text that
+        # re-classifies as transient (#491).
+        typed = LimitExceededError(f"Ad detection failed: {error_msg}")
+    elif ad_result.get('model_not_configured'):
+        # A bare Exception would default to transient and burn the retry
+        # ladder. error_msg is already the exact resolver message.
+        typed = ModelNotConfiguredError('claude_model', error_msg)
+    elif ad_result.get('provider_rejected'):
+        typed = ProviderRequestRejectedError(
+            f"Ad detection failed: {error_msg}",
+            status_code=ad_result.get('last_error_status'),
+        )
+    if typed is not None:
+        db.upsert_episode(slug, episode_id, ad_detection_status='failed')
+        raise typed
+
+
 def _detect_ads_first_pass(ctx, segments, audio_path,
                             skip_patterns, audio_analysis_result,
                             progress_callback, cancel_event=None,
@@ -129,40 +168,7 @@ def _detect_ads_first_pass(ctx, segments, audio_path,
     if ad_detection_status == 'failed':
         error_msg = ad_result.get('error', 'Unknown error')
         audio_logger.error(f"[{slug}:{episode_id}] Ad detection failed: {error_msg}")
-        # Each typed re-raise below marks the stage failed first; the type is
-        # what _handle_processing_failure routes on.
-        typed = None
-        if ad_result.get('rate_limited_hold'):
-            # Held 429 (#696): defers the episode and pauses the queue until
-            # the provider's reset.
-            typed = ProviderRateLimitedError(
-                f"Ad detection failed: {error_msg}",
-                retry_after_seconds=float(ad_result.get('retry_after_seconds') or 0),
-                provider_key=ad_result.get('provider_key'),
-                credential_slot=ad_result.get('credential_slot'),
-                manual=ad_result.get('manual', False),
-                phase='detection',
-            )
-        elif ad_result.get('connectivity'):
-            # Endpoint unreachable rather than a bad response, so the offline
-            # queue (#482) can defer instead of failing the episode.
-            typed = ServiceUnavailableError('llm', f"Ad detection failed: {error_msg}")
-        elif ad_result.get('limit_exceeded'):
-            # Terminal limit error, not the stringified 429 text that
-            # re-classifies as transient (#491).
-            typed = LimitExceededError(f"Ad detection failed: {error_msg}")
-        elif ad_result.get('model_not_configured'):
-            # A bare Exception would default to transient and burn the retry
-            # ladder. error_msg is already the exact resolver message.
-            typed = ModelNotConfiguredError('claude_model', error_msg)
-        elif ad_result.get('provider_rejected'):
-            typed = ProviderRequestRejectedError(
-                f"Ad detection failed: {error_msg}",
-                status_code=ad_result.get('last_error_status'),
-            )
-        if typed is not None:
-            db.upsert_episode(slug, episode_id, ad_detection_status='failed')
-            raise typed
+        raise_typed_detection_error(slug, episode_id, ad_result)
         # Degraded continue: a transient, non-auth failure that still left
         # pattern/cross-fetch markers publishes those instead of failing.
         # Auth-class failures and zero markers still raise. A partial window

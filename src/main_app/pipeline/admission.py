@@ -9,6 +9,7 @@ from config import (
     LANE_MAIN,
     PROCESSING_MODE_SKIP_DETECTION,
     PROCESSING_MODE_CUE_ONLY,
+    PROCESSING_MODE_SINGLE_PASS,
     CHAPTERS_MODE_OFF,
     resolve_processing_mode,
     resolve_run_lane,
@@ -174,6 +175,9 @@ def _active_phases_for_admission(slug: str, episode_id: str | None = None,
             # chapters is the only phase left that can reach an LLM.
             active_phases = {phase: route for phase, route in active_phases.items()
                              if phase == 'chapters'}
+        elif mode == PROCESSING_MODE_SINGLE_PASS:
+            active_phases.pop('review', None)
+            active_phases.pop('verification', None)
         if not gates['review']:
             active_phases.pop('review', None)
         if resolve_skip_second_pass(podcast_row, db=settings_db):

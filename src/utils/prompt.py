@@ -93,6 +93,7 @@ def strip_html(text: str|None) -> str:
     text = re.sub(r'[ \t]+', ' ', text)
     return text.strip()
 
+
 def scrub_description(description: str|None, max_length: int|None = None, split_location: float = 1.0) -> str:
     """Strip HTML, timestamps, URL paths and extra whitespace, then truncate to
     `max_length` characters (None for no limit) on word boundaries.
@@ -102,8 +103,6 @@ def scrub_description(description: str|None, max_length: int|None = None, split_
     """
     if not description:
         return ""
-    if max_length is None:
-        max_length = 1 << 30 # effectively no limit
     description = strip_html(description)
     # replace timestamps with 'XX:XX' to avoid hallucinations
     description = re.sub(r'(?:\d+:)?\d{1,2}:\d{2}', 'XX:XX', description)
@@ -111,23 +110,37 @@ def scrub_description(description: str|None, max_length: int|None = None, split_
     description = re.sub(r'(https?://[^/\s]+)/\S+', r'\1/...', description)
     # remove trailing whitespace and empty lines
     description = re.sub(r'(?:\s*\n)+', '\n', description)
-    if len(description) > max_length:
+    return truncate_text(description, max_length=max_length, split_location=split_location)
+
+
+def truncate_text(text: str|None, max_length: int|None = None, split_location: float = 1.0) -> str:
+    """Truncate to `max_length` characters (None for no limit) on word boundaries.
+
+    split_location is the fraction of `max_length` kept from the start; the
+    rest comes from the end with an ellipsis between. Default 1.0 keeps the start.
+    """
+    if not text:
+        return ""
+    if max_length is None:
+        max_length = 1 << 30 # effectively no limit
+    if len(text) > max_length:
         # truncate to max_length at the specified split location
         if max_length <= 3:
             return "..."
         # calc split points, taking into account the ellipsis length (3)
         split_location = max(0.0, min(1.0, split_location))
         clip_begin = round((max_length - 3) * split_location)
-        clip_end = len(description) - (max_length - 3 - clip_begin)
+        clip_end = len(text) - (max_length - 3 - clip_begin)
         # adjust to word boundaries...
-        if description[clip_begin] != ' ':
-            word_begin = description.rfind(' ', 0, clip_begin)
+        if text[clip_begin] != ' ':
+            word_begin = text.rfind(' ', 0, clip_begin)
             if word_begin >= 0:
                 clip_begin = word_begin + 1 # include space
-        if description[clip_end - 1] != ' ':
-            clip_end = max(clip_end, description.find(' ', clip_end))
-        description = description[:clip_begin] + "..." + description[clip_end:]
-    return description
+        if text[clip_end - 1] != ' ':
+            clip_end = max(clip_end, text.find(' ', clip_end))
+        text = text[:clip_begin] + "..." + text[clip_end:]
+    return text
+
 
 def format_detection_notes_block(notes: str|None) -> str:
     """Prompt block for per-feed operator notes, or "" when there are none."""

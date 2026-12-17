@@ -929,7 +929,7 @@ function FeedSettingsPanel({ feed, slug }: Props) {
                     aria-describedby={keepContentBlocked ? 'processing-mode-help processing-mode-llm-disabled' : 'processing-mode-help'}
                   >
                     {PROCESSING_MODE_ORDER.map((m) => (
-                      <option key={m} value={m} disabled={(m === 'cue_only' && !cueOnlyEligible) || (m === 'keep_content' && llmDisabled && processingMode !== 'keep_content')}>
+                      <option key={m} value={m} disabled={(m === 'cue_only' && !cueOnlyEligible) || ((m === 'keep_content' || m === 'single_pass') && llmDisabled && processingMode !== m)}>
                         {PROCESSING_MODE_LABELS[m]}
                       </option>
                     ))}
