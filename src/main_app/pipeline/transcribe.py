@@ -149,13 +149,19 @@ def _resolve_audio_path(slug, episode_id, episode_url, podcast, outcome, preacqu
     re-downloadable, so a missing one is a hard failure.
     """
     if preacquired_audio:
+        if outcome is not None:
+            outcome['audio_reused'] = True
         return preacquired_audio
     original_path = storage.get_original_path(slug, episode_id)
     if original_path and os.path.exists(original_path):
+        if outcome is not None:
+            outcome['audio_reused'] = True
         audio_logger.info(f"[{slug}:{episode_id}] Reusing retained original audio (skipped download)")
         return common._copy_retained_original_to_temp(original_path)
     if not has_upstream_audio(podcast):
         raise Exception("original audio missing")
+    if outcome is not None:
+        outcome['audio_reused'] = False
     common._publish_status('update_job_stage', slug, episode_id, "downloading", 5)
     audio_logger.info(f"[{slug}:{episode_id}] Downloading audio")
     return _download_episode_audio(episode_url, podcast=podcast, outcome=outcome)
@@ -231,6 +237,7 @@ def _download_and_transcribe(slug, episode_id, episode_url,
     """
     outcome = {} if outcome is None else outcome
     outcome['segments_reused'] = False
+    outcome['audio_reused'] = False
     if skip_transcription:
         original_path = storage.get_original_path(slug, episode_id)
         if preacquired_audio:

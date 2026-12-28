@@ -571,6 +571,101 @@ class TestDetectEpisode:
         assert res_none['status'] == 'success'
         assert '[0] Host intro.' in call_mock.call_args.kwargs['prompt']
 
+    def test_diarization_cache_hit_miss_stale_and_dai_guard(self):
+        from speaker_diarizer import DiarizationSummary, SpeakerStat, segments_fingerprint
+
+        ctx = _make_ctx()
+        segs = [
+            {'start': 0.0, 'end': 10.0, 'text': 'Host intro.'},
+            {'start': 10.0, 'end': 40.0, 'text': 'Sponsored by BetterHelp.'},
+        ]
+        seg_hash = segments_fingerprint(segs)
+        ad_det = MagicMock()
+        ad_det._client_for_pass.return_value = MagicMock()
+        ad_det._apply_sponsor_segment_categories.side_effect = lambda ads, *a: ads
+        sponsor_service = MagicMock()
+        sponsor_service.brand_mention_offsets.return_value = {}
+        sponsor_service.brand_rows.return_value = []
+        live = SimpleNamespace(
+            model='gemini-4-hydrogen', provider='gemini', credential_slot='primary',
+            timeout=120.0, max_retries=2, route={},
+        )
+        llm_resp = SimpleNamespace(content=json.dumps({'segments': []}))
+        saved_summary = DiarizationSummary(
+            segment_speakers=['S0', 'S1'],
+            speakers=[
+                SpeakerStat('S0', 10.0, 0.25, 1),
+                SpeakerStat('S1', 30.0, 0.75, 1),
+            ],
+            stats={'speaker_count': 2, 'total_seconds': 1.2, 'inference_seconds': 0.8, 'device': 'cpu'},
+        )
+        saved_payload = saved_summary.to_dict(segments_hash=seg_hash)
+
+        def _make_db(stored):
+            d = MagicMock()
+            d.get_ad_patterns.return_value = []
+            d.get_sponsor_segment_categories.return_value = {}
+            d.get_setting.return_value = None
+            d.get_diarization.return_value = stored
+            return d
+
+        # 1. Cache hit reuses stored diarization even when audio_path=None / audio_matches_transcript=False.
+        db_hit = _make_db(saved_payload)
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments') as diar_mock, \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)) as call_mock:
+            res_hit = single_pass_detector.detect_episode(
+                ctx, segs, db=db_hit, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path=None, audio_matches_transcript=False,
+            )
+        diar_mock.assert_not_called()
+        db_hit.save_diarization.assert_not_called()
+        assert '[0, S0] Host intro.' in call_mock.call_args.kwargs['prompt']
+        assert res_hit['detection_stats']['diarization']['cached'] is True
+
+        # 2. Cache miss + audio_matches_transcript=True computes and persists.
+        db_miss = _make_db(None)
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments', return_value=saved_summary) as diar_mock, \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)):
+            single_pass_detector.detect_episode(
+                ctx, segs, db=db_miss, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path='/tmp/orig.mp3', audio_matches_transcript=True,
+            )
+        diar_mock.assert_called_once()
+        db_miss.save_diarization.assert_called_once_with(ctx.slug, ctx.episode_id, saved_payload)
+
+        # 3. Cache miss + audio_matches_transcript=False (reused transcript + fresh DAI download) skips diarization.
+        db_dai = _make_db(None)
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments') as diar_mock, \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)) as call_mock:
+            res_dai = single_pass_detector.detect_episode(
+                ctx, segs, db=db_dai, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path='/tmp/redownloaded.mp3', audio_matches_transcript=False,
+            )
+        diar_mock.assert_not_called()
+        db_dai.save_diarization.assert_not_called()
+        assert '[0] Host intro.' in call_mock.call_args.kwargs['prompt']
+        assert 'diarization' not in res_dai['detection_stats']
+
+        # 4. Stale hash (e.g. after hole repair) ignores cached entry and recomputes when audio matches.
+        stale_payload = {**saved_payload, 'segments_hash': 'deadbeef00000000'}
+        db_stale = _make_db(stale_payload)
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments', return_value=saved_summary) as diar_mock, \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)):
+            single_pass_detector.detect_episode(
+                ctx, segs, db=db_stale, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path='/tmp/orig.mp3', audio_matches_transcript=True,
+            )
+        diar_mock.assert_called_once()
+        db_stale.save_diarization.assert_called_once_with(ctx.slug, ctx.episode_id, saved_payload)
+
 
 class TestSinglePassPipelineIntegration:
     def test_single_pass_mode_bypasses_heuristics_and_cuts_expected_segments(self):

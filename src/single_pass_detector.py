@@ -841,6 +841,90 @@ def _classify_llm_failure(last_error: Exception | None, model: str | None) -> di
     }
 
 
+def _resolve_diarization(
+    segments: list[dict],
+    *,
+    slug: str,
+    episode_id: str,
+    db,
+    audio_path=None,
+    audio_matches_transcript: bool = True,
+    cancel_event=None,
+):
+    """Load cached diarization matching segments, else compute & persist if audio matches."""
+    if not resolve_single_pass_diarization_enabled(db):
+        return None
+
+    seg_hash = speaker_diarizer.segments_fingerprint(segments)
+
+    if db is not None and slug and episode_id and hasattr(db, 'get_diarization'):
+        try:
+            stored = db.get_diarization(slug, episode_id)
+        except Exception as exc:
+            logger.warning(f"[{slug}:{episode_id}] Could not read cached diarization: {exc}")
+            stored = None
+        cached = speaker_diarizer.DiarizationSummary.from_dict(
+            stored,
+            expected_segments_hash=seg_hash,
+            expected_segment_count=len(segments),
+        )
+        if cached is not None:
+            logger.info(
+                f"[{slug}:{episode_id}] Single-pass diarization: "
+                f"reused {len(cached.speakers)} cached speakers"
+            )
+            return speaker_diarizer.DiarizationSummary(
+                segment_speakers=cached.segment_speakers,
+                speakers=cached.speakers,
+                stats={**cached.stats, 'cached': True},
+            )
+
+    if not audio_path:
+        return None
+    if not audio_matches_transcript:
+        logger.info(
+            f"[{slug}:{episode_id}] Single-pass diarization skipped: "
+            "audio was freshly downloaded for a reused transcript (potential DAI mismatch)"
+        )
+        return None
+
+    duration_hint = float(segments[-1].get('end') or 0.0)
+    active_ctx = run_context.current()
+    if active_ctx is not None:
+        with active_ctx.timing.measure('diarization'):
+            result = speaker_diarizer.diarize_segments(
+                audio_path,
+                segments,
+                cancel_event=cancel_event,
+                slug=slug,
+                episode_id=episode_id,
+                duration_hint=duration_hint,
+            )
+    else:
+        result = speaker_diarizer.diarize_segments(
+            audio_path,
+            segments,
+            cancel_event=cancel_event,
+            slug=slug,
+            episode_id=episode_id,
+            duration_hint=duration_hint,
+        )
+
+    if result is not None:
+        if db is not None and slug and episode_id and hasattr(db, 'save_diarization'):
+            try:
+                db.save_diarization(slug, episode_id, result.to_dict(segments_hash=seg_hash))
+            except Exception as exc:
+                logger.warning(f"[{slug}:{episode_id}] Could not persist diarization: {exc}")
+        st = result.stats
+        logger.info(
+            f"[{slug}:{episode_id}] Single-pass diarization: "
+            f"{st['speaker_count']} speakers in {st['total_seconds']:.2f}s "
+            f"(inf={st['inference_seconds']:.2f}s, device={st['device']})"
+        )
+    return result
+
+
 def detect_episode(
     ctx,
     segments: list[dict],
@@ -849,6 +933,7 @@ def detect_episode(
     sponsor_service,
     ad_detector,
     audio_path=None,
+    audio_matches_transcript: bool = True,
     diarization=None,
     progress_callback=None,
     cancel_event=None,
@@ -888,35 +973,16 @@ def detect_episode(
             'model_not_configured': True,
         }
 
-    if diarization is None and audio_path and resolve_single_pass_diarization_enabled(db):
-        duration_hint = float(segments[-1].get('end') or 0.0)
-        active_ctx = run_context.current()
-        if active_ctx is not None:
-            with active_ctx.timing.measure('diarization'):
-                diarization = speaker_diarizer.diarize_segments(
-                    audio_path,
-                    segments,
-                    cancel_event=cancel_event,
-                    slug=slug,
-                    episode_id=episode_id,
-                    duration_hint=duration_hint,
-                )
-        else:
-            diarization = speaker_diarizer.diarize_segments(
-                audio_path,
-                segments,
-                cancel_event=cancel_event,
-                slug=slug,
-                episode_id=episode_id,
-                duration_hint=duration_hint,
-            )
-        if diarization is not None:
-            st = diarization.stats
-            logger.info(
-                f"[{slug}:{episode_id}] Single-pass diarization: "
-                f"{st['speaker_count']} speakers in {st['total_seconds']:.2f}s "
-                f"(inf={st['inference_seconds']:.2f}s, device={st['device']})"
-            )
+    if diarization is None:
+        diarization = _resolve_diarization(
+            segments,
+            slug=slug,
+            episode_id=episode_id,
+            db=db,
+            audio_path=audio_path,
+            audio_matches_transcript=audio_matches_transcript,
+            cancel_event=cancel_event,
+        )
 
     system_prompt = get_single_pass_system_prompt(db)
     historical_context = build_historical_ads_context(slug, segments, db, sponsor_service)

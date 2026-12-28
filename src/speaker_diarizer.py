@@ -9,6 +9,8 @@ default; gracefully degrades to ``None`` if unavailable or failing.
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import logging
 import os
 import threading
@@ -52,6 +54,17 @@ HIGH_FREQ = 8000.0
 LOG_EPS = np.float32(1.1920929e-7)
 _TINY_WINDOW_SECONDS = 0.4
 _CANCEL_CHECK_EVERY = 50
+DIARIZATION_SCHEMA_VERSION = 1
+
+
+def segments_fingerprint(segments: list[dict[str, Any]]) -> str:
+    """Deterministic 16-hex SHA-256 over segment (start, end) timings."""
+    pairs = [
+        (round(float(s.get('start') or 0.0), 3), round(float(s.get('end') or 0.0), 3))
+        for s in (segments or [])
+    ]
+    blob = json.dumps(pairs, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(blob).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -67,6 +80,64 @@ class DiarizationSummary:
     segment_speakers: list[str | None]
     speakers: list[SpeakerStat]
     stats: dict[str, Any]
+
+    def to_dict(self, *, segments_hash: str) -> dict[str, Any]:
+        return {
+            'v': DIARIZATION_SCHEMA_VERSION,
+            'segments_hash': segments_hash,
+            'segment_speakers': list(self.segment_speakers),
+            'speakers': [
+                {
+                    'speaker_id': s.speaker_id,
+                    'total_seconds': s.total_seconds,
+                    'share': round(s.share, 4),
+                    'turn_count': s.turn_count,
+                }
+                for s in self.speakers
+            ],
+            'stats': dict(self.stats),
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: Any,
+        *,
+        expected_segments_hash: str,
+        expected_segment_count: int,
+    ) -> DiarizationSummary | None:
+        if not isinstance(data, dict):
+            return None
+        if data.get('v') != DIARIZATION_SCHEMA_VERSION:
+            return None
+        if data.get('segments_hash') != expected_segments_hash:
+            return None
+        seg_spks = data.get('segment_speakers')
+        if not isinstance(seg_spks, list) or len(seg_spks) != expected_segment_count:
+            return None
+        if any(s is not None and not isinstance(s, str) for s in seg_spks):
+            return None
+        raw_speakers = data.get('speakers')
+        if not isinstance(raw_speakers, list):
+            return None
+        speakers: list[SpeakerStat] = []
+        for item in raw_speakers:
+            if not isinstance(item, dict):
+                return None
+            try:
+                speakers.append(
+                    SpeakerStat(
+                        speaker_id=str(item['speaker_id']),
+                        total_seconds=float(item['total_seconds']),
+                        share=float(item['share']),
+                        turn_count=int(item['turn_count']),
+                    )
+                )
+            except (KeyError, TypeError, ValueError):
+                return None
+        raw_stats = data.get('stats')
+        stats = dict(raw_stats) if isinstance(raw_stats, dict) else {}
+        return cls(segment_speakers=list(seg_spks), speakers=speakers, stats=stats)
 
 
 @dataclass(frozen=True)

@@ -869,10 +869,15 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                 provider_attempted = True
                 with common._measure_run_stage('detection'):
                     common._publish_status('update_job_stage', slug, episode_id, "pass1:detecting", 50)
+                    audio_matches_transcript = (
+                        not transcribe_outcome.get('segments_reused', False)
+                        or transcribe_outcome.get('audio_reused', False)
+                    )
                     ad_result = single_pass_detector.detect_episode(
                         ctx, segments,
                         db=db, sponsor_service=sponsor_service, ad_detector=ad_detector,
                         audio_path=audio_path,
+                        audio_matches_transcript=audio_matches_transcript,
                         progress_callback=detection_progress_callback,
                         cancel_event=cancel_event,
                     )

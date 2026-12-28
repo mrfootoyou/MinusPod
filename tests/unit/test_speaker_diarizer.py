@@ -184,3 +184,90 @@ def test_diarize_segments_graceful_degradation_and_cancel_passthrough(tmp_path: 
         speaker_diarizer.diarize_segments(
             audio, segments, cancel_event=cancel, embedder=_NoopEmbedder()
         )
+
+
+def test_segments_fingerprint_and_summary_roundtrip():
+    segs = [
+        {'start': 0.0, 'end': 3.0, 'text': 'One.'},
+        {'start': 3.2, 'end': 6.5, 'text': 'Two.'},
+    ]
+    h1 = speaker_diarizer.segments_fingerprint(segs)
+    h2 = speaker_diarizer.segments_fingerprint(list(segs))
+    assert h1 == h2 and len(h1) == 16
+
+    # Adding a repaired segment or shifting timing changes the fingerprint.
+    assert speaker_diarizer.segments_fingerprint([*segs, {'start': 7.0, 'end': 9.0}]) != h1
+    assert speaker_diarizer.segments_fingerprint(
+        [{'start': 0.0, 'end': 3.5}, {'start': 3.2, 'end': 6.5}]
+    ) != h1
+
+    summary = speaker_diarizer.DiarizationSummary(
+        segment_speakers=['S0', 'S1'],
+        speakers=[
+            speaker_diarizer.SpeakerStat('S0', 3.0, 0.4762, 1),
+            speaker_diarizer.SpeakerStat('S1', 3.3, 0.5238, 1),
+        ],
+        stats={'speaker_count': 2, 'device': 'cpu', 'total_seconds': 0.5},
+    )
+    payload = summary.to_dict(segments_hash=h1)
+
+    loaded = speaker_diarizer.DiarizationSummary.from_dict(
+        payload, expected_segments_hash=h1, expected_segment_count=2
+    )
+    assert loaded == summary
+
+    # Rejects version mismatch, hash mismatch, length mismatch, and non-dict.
+    assert speaker_diarizer.DiarizationSummary.from_dict(
+        {**payload, 'v': 999}, expected_segments_hash=h1, expected_segment_count=2
+    ) is None
+    assert speaker_diarizer.DiarizationSummary.from_dict(
+        payload, expected_segments_hash='0' * 16, expected_segment_count=2
+    ) is None
+    assert speaker_diarizer.DiarizationSummary.from_dict(
+        payload, expected_segments_hash=h1, expected_segment_count=3
+    ) is None
+    assert speaker_diarizer.DiarizationSummary.from_dict(
+        object(), expected_segments_hash=h1, expected_segment_count=2
+    ) is None
+
+
+def test_diarization_db_lifecycle_and_migration(tmp_path: Path):
+    from database import Database
+
+    db_path = tmp_path / 'test.db'
+    db = Database(str(db_path))
+    cols = {r['name'] for r in db.get_connection().execute('PRAGMA table_info(episode_details)')}
+    assert 'diarization_json' in cols
+
+    db.create_podcast(slug='show', source_url='https://example.com/rss', title='Show')
+    db.upsert_episode('show', 'ep1', title='Ep 1')
+
+    segs = [{'start': 0.0, 'end': 3.0, 'text': 'Hi.'}]
+    db.save_original_segments('show', 'ep1', segs)
+    payload = {
+        'v': 1,
+        'segments_hash': speaker_diarizer.segments_fingerprint(segs),
+        'segment_speakers': ['S0'],
+        'speakers': [{'speaker_id': 'S0', 'total_seconds': 3.0, 'share': 1.0, 'turn_count': 1}],
+        'stats': {'speaker_count': 1},
+    }
+    db.save_diarization('show', 'ep1', payload)
+    assert db.get_diarization('show', 'ep1') == payload
+
+    # LLM-only clear preserves diarization_json alongside original_segments_json.
+    db.clear_episode_ad_data('show', 'ep1')
+    assert db.get_original_segments('show', 'ep1') == segs
+    assert db.get_diarization('show', 'ep1') == payload
+
+    # Full details clear deletes diarization_json alongside original_segments_json.
+    db.clear_episode_details('show', 'ep1')
+    assert db.get_original_segments('show', 'ep1') is None
+    assert db.get_diarization('show', 'ep1') is None
+
+    # Migration re-adds diarization_json if missing from an older database.
+    conn = db.get_connection()
+    conn.execute('ALTER TABLE episode_details DROP COLUMN diarization_json')
+    conn.commit()
+    db._run_schema_migrations()
+    cols_after = {r['name'] for r in conn.execute('PRAGMA table_info(episode_details)')}
+    assert 'diarization_json' in cols_after

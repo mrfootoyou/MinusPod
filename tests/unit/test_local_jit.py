@@ -135,7 +135,7 @@ def test_non_local_missing_original_still_downloads():
     assert audio_path == '/tmp/dl.mp3'
     download_fn.assert_called_once_with('http://cdn.example.com/e.mp3',
                                         podcast=podcast, outcome=outcome)
-    assert outcome == {'segments_reused': False}
+    assert outcome == {'segments_reused': False, 'audio_reused': False}
 
 
 def test_skip_transcription_local_missing_original_raises_without_downloading():

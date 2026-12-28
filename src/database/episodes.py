@@ -879,6 +879,41 @@ class EpisodeMixin:
         conn.commit()
         logger.debug(f"[{slug}:{episode_id}] Saved {len(segments)} original segments to database")
 
+    def save_diarization(self, slug: str, episode_id: str, payload: dict) -> None:
+        """Persist single-pass speaker diarization JSON on episode_details."""
+        conn = self.get_connection()
+        db_episode_id = self._get_episode_db_id(slug, episode_id)
+        if not db_episode_id:
+            logger.warning(f"Episode not found for diarization: {slug}/{episode_id}")
+            return
+        conn.execute(
+            """INSERT INTO episode_details (episode_id, diarization_json)
+               VALUES (?, ?)
+               ON CONFLICT(episode_id) DO UPDATE
+               SET diarization_json = excluded.diarization_json""",
+            (db_episode_id, json.dumps(payload)),
+        )
+        conn.commit()
+        logger.debug(f"[{slug}:{episode_id}] Saved diarization to database")
+
+    def get_diarization(self, slug: str, episode_id: str) -> dict | None:
+        """Return parsed diarization_json for an episode, or None."""
+        conn = self.get_connection()
+        row = conn.execute(
+            """SELECT ed.diarization_json FROM episode_details ed
+               JOIN episodes e ON ed.episode_id = e.id
+               JOIN podcasts p ON e.podcast_id = p.id
+               WHERE p.slug = ? AND e.episode_id = ?""",
+            (slug, episode_id),
+        ).fetchone()
+        if not row or not row['diarization_json']:
+            return None
+        try:
+            data = json.loads(row['diarization_json'])
+        except (TypeError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
     def save_processing_assets(self, slug, episode_id, assets):
         """Publish a validated asset set in one episode-details update."""
         fields = {

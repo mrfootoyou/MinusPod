@@ -781,6 +781,8 @@ class SchemaMixin(DeferredUpgradeMixin):
             ('applied_cuts_json', 'TEXT'),
             # Transcript holes re-transcribed without speech, skipped on reprocess.
             ('repair_holes_json', 'TEXT'),
+            # Cached ONNX speaker diarization for single-pass detection (lazy; survives llm reprocess).
+            ('diarization_json', 'TEXT'),
             # Upstream transcript differential result (2.98.0)
             ('upstream_transcript_json', 'TEXT'),
             ('transcript_source', 'TEXT'),

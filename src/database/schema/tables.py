@@ -324,6 +324,7 @@ TABLE_DDL['episode_details'] = """CREATE TABLE IF NOT EXISTS episode_details (
     final_segments_json TEXT,
     applied_cuts_json TEXT,
     repair_holes_json TEXT,
+    diarization_json TEXT,
     -- Upstream transcript differential result (2.98.0): status, coverage,
     -- spans. Raw cues are not persisted here; re-fetched on re-detection.
     upstream_transcript_json TEXT,
