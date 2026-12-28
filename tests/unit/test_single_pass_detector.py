@@ -56,6 +56,42 @@ class TestFormatIndexedTranscript:
             '[3] Now back to the show.',
         ]
 
+    def test_sweet_spot_speaker_tags_gaps_reanchor_and_unattributed(self):
+        segments = [
+            {'start': 0.0, 'end': 2.0, 'text': 'One'},
+            {'start': 2.1, 'end': 4.0, 'text': 'Two'},
+            {'start': 4.1, 'end': 6.0, 'text': 'Three'},
+            {'start': 6.1, 'end': 8.0, 'text': 'Four'},
+            {'start': 8.1, 'end': 10.0, 'text': 'Five'},
+            {'start': 12.5, 'end': 14.0, 'text': 'Six after gap'},
+            {'start': 14.1, 'end': 16.0, 'text': 'Seven unknown'},
+            {'start': 16.1, 'end': 18.0, 'text': 'Eight back'},
+        ]
+        speakers = ['S0', 'S0', 'S0', 'S0', 'S1', 'S1', None, 'S1']
+        lines = single_pass_detector.format_indexed_transcript(
+            segments, segment_speakers=speakers, reanchor_interval=2
+        )
+        assert lines == [
+            '[0, S0] One',
+            '[1] Two',
+            '[2] Three',
+            '[3, S0] Four',
+            '[4, S1] Five',
+            '[gap of 2.5s (no transcript, likely silence, jingle, or unintelligible speech)]',
+            '[5, S1] Six after gap',
+            '[6] Seven unknown',
+            '[7, S1] Eight back',
+        ]
+
+    def test_mismatched_speaker_length_falls_back_to_plain_ids(self):
+        segments = [
+            {'start': 0.0, 'end': 2.0, 'text': 'One'},
+            {'start': 2.1, 'end': 4.0, 'text': 'Two'},
+        ]
+        assert single_pass_detector.format_indexed_transcript(
+            segments, segment_speakers=['S0']
+        ) == ['[0] One', '[1] Two']
+
 
 class TestBuildHistoricalAdsContext:
     def test_uses_slug_and_dedupes_global_sponsors_and_formats_ctas(self):
@@ -347,7 +383,8 @@ class TestPromptAndSchema:
         base = single_pass_detector.get_single_pass_system_prompt(db)
         assert 'Common Sponsors' not in base
         assert '[192.3-197.8]' not in base
-        assert '[41]' in base
+        assert '[41, S0]' in base
+        assert 'supporting evidence only' in base.lower()
         assert '"end_text":null' in base
 
     def test_single_pass_system_prompt_honors_override(self):
@@ -458,6 +495,81 @@ class TestDetectEpisode:
         assert res_rate['status'] == 'failed'
         assert res_rate['rate_limited_hold'] is True
         assert res_rate['retry_after_seconds'] == 60.0
+
+    def test_diarization_enrichment_and_fallback(self, monkeypatch):
+        from speaker_diarizer import DiarizationSummary, SpeakerStat
+
+        ctx = _make_ctx()
+        segs = [
+            {'start': 0.0, 'end': 10.0, 'text': 'Host intro.'},
+            {'start': 10.0, 'end': 40.0, 'text': 'Sponsored by BetterHelp.'},
+        ]
+        ad_det = MagicMock()
+        ad_det._client_for_pass.return_value = MagicMock()
+        ad_det._apply_sponsor_segment_categories.side_effect = lambda ads, *a: ads
+        db = MagicMock()
+        db.get_ad_patterns.return_value = []
+        db.get_sponsor_segment_categories.return_value = {}
+        db.get_setting.return_value = None
+        sponsor_service = MagicMock()
+        sponsor_service.brand_mention_offsets.return_value = {}
+        sponsor_service.brand_rows.return_value = []
+        live = SimpleNamespace(
+            model='gemini-4-hydrogen', provider='gemini', credential_slot='primary',
+            timeout=120.0, max_retries=2, route={},
+        )
+        llm_resp = SimpleNamespace(content=json.dumps({'segments': []}))
+        fake_diar = DiarizationSummary(
+            segment_speakers=['S0', 'S1'],
+            speakers=[
+                SpeakerStat('S0', 10.0, 0.25, 1),
+                SpeakerStat('S1', 30.0, 0.75, 1),
+            ],
+            stats={'speaker_count': 2, 'total_seconds': 1.2, 'inference_seconds': 0.8, 'device': 'cpu'},
+        )
+
+        # Enabled + audio_path triggers diarization and includes tags + summary.
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments', return_value=fake_diar) as diar_mock, \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)) as call_mock:
+            res = single_pass_detector.detect_episode(
+                ctx, segs, db=db, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path='/tmp/fake.mp3',
+            )
+        diar_mock.assert_called_once()
+        prompt_sent = call_mock.call_args.kwargs['prompt']
+        assert 'Detected Speakers (supporting evidence only)' in prompt_sent
+        assert '[0, S0] Host intro.' in prompt_sent
+        assert '[1, S1] Sponsored by BetterHelp.' in prompt_sent
+        assert res['detection_stats']['diarization'] == fake_diar.stats
+
+        # Disabled via env skips diarization completely.
+        monkeypatch.setenv('SINGLE_PASS_DIARIZATION_ENABLED', 'false')
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments') as diar_mock, \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)) as call_mock:
+            res_off = single_pass_detector.detect_episode(
+                ctx, segs, db=db, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path='/tmp/fake.mp3',
+            )
+        diar_mock.assert_not_called()
+        assert '[0] Host intro.' in call_mock.call_args.kwargs['prompt']
+        assert 'diarization' not in res_off['detection_stats']
+
+        # Graceful fallback when diarize_segments returns None.
+        monkeypatch.delenv('SINGLE_PASS_DIARIZATION_ENABLED')
+        with patch.object(single_pass_detector, 'live_route_params', return_value=live), \
+             patch.object(single_pass_detector, 'resolve_stage_tunables', return_value=(4096, 0.0, None)), \
+             patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments', return_value=None), \
+             patch.object(single_pass_detector, 'call_llm_for_window', return_value=(llm_resp, None)) as call_mock:
+            res_none = single_pass_detector.detect_episode(
+                ctx, segs, db=db, sponsor_service=sponsor_service, ad_detector=ad_det,
+                audio_path='/tmp/fake.mp3',
+            )
+        assert res_none['status'] == 'success'
+        assert '[0] Host intro.' in call_mock.call_args.kwargs['prompt']
 
 
 class TestSinglePassPipelineIntegration:

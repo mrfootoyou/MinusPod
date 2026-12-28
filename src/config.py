@@ -2193,6 +2193,41 @@ PARAKEET_SEGMENT_PAUSE_S = 1.0  # Pause that starts a new segment
 PARAKEET_WORD_MAX_S = 1.5  # Cap on a word's end past its start
 PARAKEET_TOKEN_STEP_S = 0.08  # Token timestamp resolution
 
+# Single-pass speaker diarization (Method A: ASR-guided pure ONNX embeddings + clustering).
+DIARIZATION_MODEL_REPO = 'Wespeaker/wespeaker-voxceleb-resnet34-LM'
+DIARIZATION_MODEL_FILENAME = 'voxceleb_resnet34_LM.onnx'
+DIARIZATION_MODEL_REVISION = 'f0c48c298fd835726c27956a5d617bad7115627e'
+DIARIZATION_CLUSTER_THRESHOLD = 0.60
+DIARIZATION_MIN_EMBED_SECONDS = 1.2
+DIARIZATION_MAX_WINDOW_SECONDS = 6.0
+DIARIZATION_TARGET_CHUNK_SECONDS = 4.0
+DIARIZATION_MIN_CLUSTER_SECONDS = 6.0
+DIARIZATION_MERGE_THRESHOLD = 0.65
+DIARIZATION_ASSIGN_THRESHOLD = 0.35
+DIARIZATION_NEIGHBOR_TOLERANCE_SECONDS = 1.5
+DIARIZATION_REANCHOR_INTERVAL = 25
+DIARIZATION_MAX_SUMMARY_SPEAKERS = 20
+SINGLE_PASS_DIARIZATION_ENABLED_SETTING = 'single_pass_diarization_enabled'
+
+
+def resolve_single_pass_diarization_enabled(db=None) -> bool:
+    """Whether single-pass ad detection enriches prompts with ONNX speaker IDs.
+
+    Checks ``SINGLE_PASS_DIARIZATION_ENABLED`` env var first, then the optional
+    ``single_pass_diarization_enabled`` DB setting, defaulting to True.
+    """
+    env_val = os.environ.get('SINGLE_PASS_DIARIZATION_ENABLED')
+    if env_val is not None and env_val.strip() != '':
+        return coerce_bool_setting(env_val)
+    if db is not None:
+        try:
+            raw = db.get_setting(SINGLE_PASS_DIARIZATION_ENABLED_SETTING)
+            if raw is not None and str(raw).strip() != '':
+                return coerce_bool_setting(raw)
+        except Exception:
+            pass
+    return True
+
 
 PARAKEET_CPU_WORKER_EXTRA_RAM_GB = 0.4  # Measured planning value: peak RAM per worker beyond the first (1.5 GB at 1, 2.6 GB at 4, 3.3 GB at 6)
 # Parakeet ONNX quantization choices: 'auto' uses fp32 (None) on CUDA and int8 on CPU.

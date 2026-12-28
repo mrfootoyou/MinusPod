@@ -18,11 +18,16 @@ from ad_detector.prompts import AD_SCHEMA_TEXT_MAX_CHARS, log_assembled_system_p
 from config import (
     CORRECTION_MATCH_MIN_COVERAGE,
     DEFAULT_SEGMENT_ACTION,
+    DIARIZATION_MAX_SUMMARY_SPEAKERS,
+    DIARIZATION_REANCHOR_INTERVAL,
     ModelNotConfiguredError,
     SEGMENT_CATEGORIES,
     is_keep_like,
     repair_segment_category,
+    resolve_single_pass_diarization_enabled,
 )
+import run_context
+import speaker_diarizer
 from llm_capabilities import PASS_AD_DETECTION_1
 from llm_client import (
     ProviderRateLimitedError,
@@ -132,8 +137,9 @@ SINGLE_PASS_SYSTEM_PROMPT = """
 You are a precision podcast transcript segmentation engine. Identify all non-main content segments in an indexed podcast transcript and return them matching the required JSON schema.
 
 ## Input Format
-- **Episode Metadata**: Show/episode context, optional show notes, historical feed ad patterns, and known sponsors mentioned in this transcript. Use metadata to recognize recurring reads and normalize brand spellings, but always verify against the transcript itself.
-- **Transcript**: Zero-based cues formatted as `[id] text`, with `[gap X.Xs]` markers indicating non-transcribed pauses (silence, music, or jingles). Gaps >= 1.5s frequently align with dynamic ad insertions and mid-roll transitions.
+- **Episode Metadata**: Show/episode context, optional show notes, detected speaker summary (when diarization ran), historical feed ad patterns, and known sponsors mentioned in this transcript. Use metadata to recognize recurring reads and normalize brand spellings, but always verify against the transcript itself.
+- **Transcript**: Zero-based cues formatted as `[id] text` or `[id, speaker] text` (e.g. `[41, S3]`). When speaker IDs (`S0`, `S1`, ...) are present, they appear on speaker changes, after gaps, and periodically during long turns; unlabeled cues continue the previous speaker. `[gap X.Xs]` markers indicate non-transcribed pauses (silence, music, or jingles) and gaps >= 1.5s frequently align with dynamic ad insertions and mid-roll transitions.
+- **Speaker IDs (supporting evidence only)**: Speaker IDs come from automated audio clustering ordered by total speaking time (`S0` is the most frequent voice), with a speaker breakdown in Episode Metadata. Treat speaker IDs as **supporting evidence only** alongside transcript content and gaps—never as a hard rule. Host-read ads commonly share a host's speaker ID (`S0`), and clustering can occasionally split one speaker across music/mic changes or merge similar voices; always base final classifications and boundaries on what is actually said.
 
 ## Categories (Return Only These 7)
 - `sponsor`: Sustained promotion for an outside commercial brand, product, service, or PSA (host-read or dynamically inserted).
@@ -148,7 +154,7 @@ You are a precision podcast transcript segmentation engine. Identify all non-mai
 Omit all substantive `main_content` (stories, reporting, interviews, Q&A, aired listener responses/voicemails, cold opens, current-episode summaries, guest introductions/bios, brief transitions, mid-episode teasers, neutral brand mentions, editorial product discussion, and brief guest plugs). When in doubt, retain as main content.
 
 ## Boundary Rules
-1. **Inclusive cue spans**: Set `start` and `end` to the exact integer `[id]` of the first and last cue containing the segment. Never invent IDs.
+1. **Inclusive cue spans**: Set `start` and `end` to the exact integer `id` from `[id]` or `[id, speaker]` for the first and last cue containing the segment. Never invent IDs.
 2. **Independent mid-cue quotes**: Set `start_text` to 3–6 consecutive verbatim words at the segment's opening **only** if it starts mid-cue; otherwise `null`. Set `end_text` to 3–6 consecutive verbatim words at the segment's closing **only** if it ends mid-cue; otherwise `null`.
 3. **Separate contiguous sponsors**: Emit a separate segment for each distinct sponsor even when read back-to-back in one ad break. Merge adjacent same-category non-promotional segments separated by < 5s.
 4. **Mid-cue splits**: If one cue contains the boundary between two returned segments, include that cue ID in both spans and use `start_text`/`end_text` to pinpoint the split.
@@ -169,10 +175,10 @@ SINGLE_PASS_SYSTEM_PROMPT_EXAMPLES = """
 ## Example (Mid-Cue Start, Clean Cue End)
 Input:
 ```transcript-with-indexes
-[41] We'll get back to the interview in a moment. This episode is sponsored by Acme Coffee.
+[41, S0] We'll get back to the interview in a moment. This episode is sponsored by Acme Coffee.
 [42] Visit acme.example today to get 20% off your first order.
 [gap 2.1s]
-[43] Welcome back to our conversation with Dr. Patel.
+[43, S0] Welcome back to our conversation with Dr. Patel.
 ```
 Output:
 ```json
@@ -243,15 +249,30 @@ def get_single_pass_system_prompt(db=None) -> str:
 
 
 def format_indexed_transcript(
-    segments: list[dict], min_gap_callout: float = 1.5
+    segments: list[dict],
+    min_gap_callout: float = 1.5,
+    segment_speakers: list[str | None] | None = None,
+    reanchor_interval: int = DIARIZATION_REANCHOR_INTERVAL,
 ) -> list[str]:
-    """Render transcript cues as ``[idx] text`` with pause-gap callouts."""
+    """Render transcript cues as ``[idx] text`` or ``[idx, Sx] text`` with gap callouts.
+
+    When ``segment_speakers`` aligns with ``segments``, speaker IDs are emitted
+    on speaker changes, immediately after ``[gap ...]`` markers, and every
+    ``reanchor_interval`` cues during long uninterrupted turns.
+    """
+    use_speakers = (
+        segment_speakers is not None and len(segment_speakers) == len(segments or [])
+    )
     lines: list[str] = []
     prev_end: float | None = None
+    prev_speaker: str | None = None
+    has_emitted_speaker = False
+    cues_since_tag = 0
     gap_displayed = False
     for idx, seg in enumerate(segments or []):
         start = float(seg.get('start') or 0.0)
         end = float(seg.get('end') or start)
+        gap_just_emitted = False
         if prev_end is not None:
             gap = max(0.0, start - prev_end)
             if gap >= min_gap_callout:
@@ -261,9 +282,62 @@ def format_indexed_transcript(
                     else f"[gap {gap:.1f}s]"
                 )
                 gap_displayed = True
-        lines.append(f"[{idx}] {(seg.get('text') or '').strip()}")
+                gap_just_emitted = True
+        text = (seg.get('text') or '').strip()
+        if use_speakers:
+            spk = segment_speakers[idx]
+            if spk is None:
+                lines.append(f"[{idx}] {text}")
+                prev_speaker = None
+                has_emitted_speaker = False
+                cues_since_tag = 0
+            else:
+                emit_tag = (
+                    not has_emitted_speaker
+                    or spk != prev_speaker
+                    or gap_just_emitted
+                    or (reanchor_interval > 0 and cues_since_tag >= reanchor_interval)
+                )
+                if emit_tag:
+                    lines.append(f"[{idx}, {spk}] {text}")
+                    cues_since_tag = 0
+                else:
+                    lines.append(f"[{idx}] {text}")
+                    cues_since_tag += 1
+                prev_speaker = spk
+                has_emitted_speaker = True
+        else:
+            lines.append(f"[{idx}] {text}")
         prev_end = end
     return lines
+
+
+def _fmt_mmss(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def format_speaker_summary(
+    speakers,
+    max_speakers: int = DIARIZATION_MAX_SUMMARY_SPEAKERS,
+) -> str:
+    """Format a compact speaker share breakdown for Episode Metadata."""
+    if not speakers:
+        return ""
+    items: list[str] = []
+    for spk in speakers[:max_speakers]:
+        items.append(
+            f"{spk.speaker_id}: {_fmt_mmss(spk.total_seconds)} "
+            f"({spk.share * 100:.1f}%, {spk.turn_count} turns)"
+        )
+    extra = len(speakers) - max_speakers
+    if extra > 0:
+        items.append(f"... plus {extra} minor speaker/clip cluster(s)")
+    return _format_section("Detected Speakers (supporting evidence only)", _format_list(items))
 
 
 def _resolve_sponsor_name(pattern: dict) -> str | None:
@@ -430,6 +504,7 @@ def build_user_prompt(
     ctx,
     segments: list[dict],
     historical_context: str = "",
+    diarization=None,
 ) -> str:
     """Build the single-pass user prompt with episode metadata, priors, and indexed transcript."""
     podcast_name = re.sub(r'(?:\r?\n)+', ', ', (getattr(ctx, 'podcast_name', None) or 'Unknown'))
@@ -437,7 +512,11 @@ def build_user_prompt(
     podcast_desc = scrub_description(getattr(ctx, 'podcast_description', None), _PODCAST_DESC_MAX_CHARS, split_location=0.60)
     episode_desc = scrub_description(getattr(ctx, 'episode_description', None), _EPISODE_DESC_MAX_CHARS, split_location=0.60)
     detection_notes = (getattr(ctx, 'detection_notes', None) or '').strip()
-    transcript_lines = format_indexed_transcript(segments)
+    speaker_summary = format_speaker_summary(diarization.speakers) if diarization else ""
+    transcript_lines = format_indexed_transcript(
+        segments,
+        segment_speakers=diarization.segment_speakers if diarization else None,
+    )
 
     meta_parts: list[str] = []
     meta_parts.append(_format_section("Podcast Name", podcast_name, one_line=True))
@@ -445,6 +524,7 @@ def build_user_prompt(
     meta_parts.append(_format_section("Episode Title", episode_title, one_line=True))
     meta_parts.append(_format_section("Episode Description", episode_desc)) if episode_desc else None
     meta_parts.append(_format_section("Show Notes", detection_notes)) if detection_notes else None
+    meta_parts.append(speaker_summary) if speaker_summary else None
     meta_parts.append(historical_context) if historical_context else None
 
     return finalize_prompt(
@@ -768,6 +848,8 @@ def detect_episode(
     db,
     sponsor_service,
     ad_detector,
+    audio_path=None,
+    diarization=None,
     progress_callback=None,
     cancel_event=None,
 ) -> dict:
@@ -806,9 +888,39 @@ def detect_episode(
             'model_not_configured': True,
         }
 
+    if diarization is None and audio_path and resolve_single_pass_diarization_enabled(db):
+        duration_hint = float(segments[-1].get('end') or 0.0)
+        active_ctx = run_context.current()
+        if active_ctx is not None:
+            with active_ctx.timing.measure('diarization'):
+                diarization = speaker_diarizer.diarize_segments(
+                    audio_path,
+                    segments,
+                    cancel_event=cancel_event,
+                    slug=slug,
+                    episode_id=episode_id,
+                    duration_hint=duration_hint,
+                )
+        else:
+            diarization = speaker_diarizer.diarize_segments(
+                audio_path,
+                segments,
+                cancel_event=cancel_event,
+                slug=slug,
+                episode_id=episode_id,
+                duration_hint=duration_hint,
+            )
+        if diarization is not None:
+            st = diarization.stats
+            logger.info(
+                f"[{slug}:{episode_id}] Single-pass diarization: "
+                f"{st['speaker_count']} speakers in {st['total_seconds']:.2f}s "
+                f"(inf={st['inference_seconds']:.2f}s, device={st['device']})"
+            )
+
     system_prompt = get_single_pass_system_prompt(db)
     historical_context = build_historical_ads_context(slug, segments, db, sponsor_service)
-    user_prompt = build_user_prompt(ctx, segments, historical_context)
+    user_prompt = build_user_prompt(ctx, segments, historical_context, diarization=diarization)
 
     log_assembled_system_prompt(slug, episode_id, system_prompt, label='Single-pass System')
     log_assembled_system_prompt(slug, episode_id, user_prompt, label='Single-pass User')
@@ -870,12 +982,16 @@ def detect_episode(
             'raw_response': response_text,
         }
 
+    detection_stats = {
+        'claude_matches': len(ads),
+        'single_pass': True,
+    }
+    if diarization is not None:
+        detection_stats['diarization'] = diarization.stats
+
     return {
         'status': 'success',
         'ads': ads,
         'raw_response': response_text,
-        'detection_stats': {
-            'claude_matches': len(ads),
-            'single_pass': True,
-        },
+        'detection_stats': detection_stats,
     }

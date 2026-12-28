@@ -872,6 +872,7 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                     ad_result = single_pass_detector.detect_episode(
                         ctx, segments,
                         db=db, sponsor_service=sponsor_service, ad_detector=ad_detector,
+                        audio_path=audio_path,
                         progress_callback=detection_progress_callback,
                         cancel_event=cancel_event,
                     )
