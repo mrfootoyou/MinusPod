@@ -1,0 +1,38 @@
+# Standalone pyannote/speaker-diarization-community-1 sidecar for benchmarking.
+#
+# Quick start (GPU, Blackwell/cu128 default):
+#   HF_TOKEN=hf_... docker compose up -d --build
+#
+# For CPU-only benchmarking, override the build arg and remove the deploy block:
+#   TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu DIARIZE_DEVICE=cpu \
+#     HF_TOKEN=hf_... docker compose up -d --build
+
+services:
+  diarize-sidecar:
+    build:
+      context: .
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu128}
+    container_name: minuspod-diarize-sidecar
+    ports:
+      # Localhost-only: the sidecar is unauthenticated.
+      - "127.0.0.1:${DIARIZE_SIDECAR_PORT:-8770}:8770"
+    environment:
+      - HF_TOKEN=${HF_TOKEN:-}
+      - DIARIZE_MODEL=${DIARIZE_MODEL:-pyannote/speaker-diarization-community-1}
+      - DIARIZE_DEVICE=${DIARIZE_DEVICE:-auto}
+      - PRELOAD_MODEL=${PRELOAD_MODEL:-true}
+    volumes:
+      - diarize-hf-cache:/cache/huggingface
+    # Remove this block for CPU-only runs.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  diarize-hf-cache:
