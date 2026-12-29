@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { getFinalSegments, getOriginalSegments, getOriginalTranscript, type OriginalSegment } from '../api/feeds';
+import { getFinalSegments, getOriginalSegments, getOriginalTranscript, type OriginalSegment, type TranscriptSpeaker } from '../api/feeds';
 import type { AdSegment, EpisodeDetail } from '../api/types';
 import { ApiError, getErrorMessage } from '../api/client';
 import Checkbox from './Checkbox';
@@ -73,11 +73,219 @@ function Highlight({ text, re }: { text: string; re: RegExp | null }) {
   return <>{parts}</>;
 }
 
-const rowBg = (flashed: boolean, ad: boolean) =>
-  flashed ? 'bg-primary/20' : ad ? 'bg-destructive/10' : 'bg-transparent';
+const rowBg = (flashed: boolean, inAd: boolean) =>
+  flashed ? 'bg-primary/20' : inAd ? 'bg-destructive/10' : 'bg-transparent';
 
 const mutedClass = (seg: OriginalSegment, matchSet: Set<OriginalSegment>, neighbours: number) =>
   neighbours > 0 && !matchSet.has(seg) ? 'text-muted-foreground' : '';
+
+interface SpeakerHue {
+  badge: string;
+  outlineText: string;
+  railColor: string;
+  cssColor: string;
+  pillBorder: string;
+  outlineBorder: string;
+  text: string;
+  ring: string;
+}
+
+interface SpeakerStyle {
+  chip: string;
+  rail: string;
+  pill: string;
+  text: string;
+  ring: string;
+}
+
+const HATCH_FILL =
+  'bg-[repeating-linear-gradient(-45deg,color-mix(in_srgb,var(--spk)_18%,transparent)_0_3px,transparent_3px_6px)]';
+const HATCH_ROW_RAIL =
+  "relative border-l-transparent before:content-[''] before:absolute before:inset-y-0 before:-left-1 before:w-1 before:opacity-80 before:bg-[repeating-linear-gradient(-45deg,var(--spk)_0_2px,transparent_2px_5px)]";
+const HATCH_CHIP_RAIL =
+  "relative overflow-hidden pl-3 before:content-[''] before:absolute before:inset-y-0 before:left-0 before:w-1 before:opacity-85 before:bg-[repeating-linear-gradient(-45deg,var(--spk)_0_2px,transparent_2px_5px)]";
+const TICK_ROW_RAIL =
+  "relative border-l-transparent before:content-[''] before:absolute before:inset-y-0 before:-left-1 before:w-1 before:opacity-70 before:bg-[repeating-linear-gradient(0deg,var(--spk)_0_2px,transparent_2px_6px)]";
+const TICK_CHIP_RAIL =
+  "relative overflow-hidden pl-3 before:content-[''] before:absolute before:inset-y-0 before:left-0 before:w-1 before:opacity-75 before:bg-[repeating-linear-gradient(0deg,var(--spk)_0_2px,transparent_2px_6px)]";
+
+// Excludes `destructive` (ads), `c-pink` (too close to ad red), theme-dependent `primary`
+// (collides with a fixed hue depending on the active theme), and `neutral` (too close to
+// unassigned rows). S0 and S1 lead with opposite hues (cool blue vs warm amber), and every
+// adjacent pair in S0..S6 stays well separated on the color wheel.
+const SPEAKER_HUES: readonly SpeakerHue[] = [
+  {
+    badge: tint.blue,
+    outlineText: 'text-c-blue-on-tint',
+    railColor: 'border-l-c-blue',
+    cssColor: '[--spk:hsl(var(--c-blue))]',
+    pillBorder: 'border-c-blue/40',
+    outlineBorder: 'border-c-blue/60',
+    text: 'text-c-blue-on-tint',
+    ring: 'ring-c-blue',
+  },
+  {
+    badge: tint.warning,
+    outlineText: 'text-warning-on-tint',
+    railColor: 'border-l-warning',
+    cssColor: '[--spk:hsl(var(--warning))]',
+    pillBorder: 'border-warning/40',
+    outlineBorder: 'border-warning/60',
+    text: 'text-warning-on-tint',
+    ring: 'ring-warning',
+  },
+  {
+    badge: tint.purple,
+    outlineText: 'text-c-purple-on-tint',
+    railColor: 'border-l-c-purple',
+    cssColor: '[--spk:hsl(var(--c-purple))]',
+    pillBorder: 'border-c-purple/40',
+    outlineBorder: 'border-c-purple/60',
+    text: 'text-c-purple-on-tint',
+    ring: 'ring-c-purple',
+  },
+  {
+    badge: tint.teal,
+    outlineText: 'text-c-teal-on-tint',
+    railColor: 'border-l-c-teal',
+    cssColor: '[--spk:hsl(var(--c-teal))]',
+    pillBorder: 'border-c-teal/40',
+    outlineBorder: 'border-c-teal/60',
+    text: 'text-c-teal-on-tint',
+    ring: 'ring-c-teal',
+  },
+  {
+    badge: 'bg-lime-500/20 text-lime-900 dark:bg-lime-400/20 dark:text-lime-200',
+    outlineText: 'text-lime-900 dark:text-lime-200',
+    railColor: 'border-l-lime-600 dark:border-l-lime-400',
+    cssColor: '[--spk:#65a30d] dark:[--spk:#a3e635]',
+    pillBorder: 'border-lime-600/40 dark:border-lime-400/40',
+    outlineBorder: 'border-lime-600/60 dark:border-lime-400/60',
+    text: 'text-lime-950 dark:text-lime-100',
+    ring: 'ring-lime-600 dark:ring-lime-400',
+  },
+  {
+    badge: 'bg-indigo-500/20 text-indigo-900 dark:bg-indigo-400/20 dark:text-indigo-200',
+    outlineText: 'text-indigo-900 dark:text-indigo-200',
+    railColor: 'border-l-indigo-600 dark:border-l-indigo-400',
+    cssColor: '[--spk:#4f46e5] dark:[--spk:#818cf8]',
+    pillBorder: 'border-indigo-600/40 dark:border-indigo-400/40',
+    outlineBorder: 'border-indigo-600/60 dark:border-indigo-400/60',
+    text: 'text-indigo-950 dark:text-indigo-100',
+    ring: 'ring-indigo-600 dark:ring-indigo-400',
+  },
+  {
+    badge: tint.success,
+    outlineText: 'text-success-on-tint',
+    railColor: 'border-l-success',
+    cssColor: '[--spk:hsl(var(--success))]',
+    pillBorder: 'border-success/40',
+    outlineBorder: 'border-success/60',
+    text: 'text-success-on-tint',
+    ring: 'ring-success',
+  },
+];
+
+const FALLBACK_SPEAKER_STYLE: SpeakerStyle = {
+  chip: `${tint.neutral} border border-transparent border-l-4 border-l-border`,
+  rail: 'border-l-border',
+  pill: `${tint.neutral} border-border`,
+  text: 'text-foreground',
+  ring: 'ring-border',
+};
+
+const timestampPillTone = (spkStyle: SpeakerStyle | null) =>
+  spkStyle ? spkStyle.pill : 'text-muted-foreground bg-secondary/40 border-border';
+
+function styleForSpeakerIndex(index: number): SpeakerStyle {
+  const cycle = Math.floor(index / SPEAKER_HUES.length);
+  // Offset overflow cycles by +2 so primary host hues (blue/amber) stay untouched through S11.
+  const hue = cycle === 0
+    ? SPEAKER_HUES[index]
+    : SPEAKER_HUES[(index + 2) % SPEAKER_HUES.length];
+
+  if (cycle === 0) {
+    return {
+      chip: `${hue.badge} border border-transparent border-l-4 ${hue.railColor}`,
+      rail: hue.railColor,
+      pill: `${hue.badge} ${hue.pillBorder}`,
+      text: hue.text,
+      ring: hue.ring,
+    };
+  }
+
+  if (cycle === 1) {
+    return {
+      chip: `${hue.cssColor} ${HATCH_FILL} ${hue.outlineText} border ${hue.outlineBorder} ${HATCH_CHIP_RAIL}`,
+      rail: `${hue.cssColor} ${HATCH_ROW_RAIL}`,
+      pill: `${hue.cssColor} ${HATCH_FILL} ${hue.outlineText} ${hue.outlineBorder}`,
+      text: hue.text,
+      ring: hue.ring,
+    };
+  }
+
+  return {
+    chip: `${hue.cssColor} bg-transparent ${hue.outlineText} border ${hue.outlineBorder} ${TICK_CHIP_RAIL}`,
+    rail: `${hue.cssColor} ${TICK_ROW_RAIL}`,
+    pill: `${hue.cssColor} bg-transparent ${hue.outlineText} ${hue.outlineBorder}`,
+    text: hue.text,
+    ring: hue.ring,
+  };
+}
+
+type RenderBlock<T> =
+  | { kind: 'item'; row: number; item: T }
+  | { kind: 'ad-group'; ad: AdSegment; items: { row: number; item: T }[] };
+
+function groupByAd<T>(
+  items: readonly T[],
+  adOf: (item: T) => AdSegment | undefined,
+): RenderBlock<T>[] {
+  const blocks: RenderBlock<T>[] = [];
+  items.forEach((item, row) => {
+    const ad = adOf(item);
+    if (!ad) {
+      blocks.push({ kind: 'item', row, item });
+      return;
+    }
+    const prev = blocks[blocks.length - 1];
+    if (prev && prev.kind === 'ad-group' && prev.ad === ad) {
+      prev.items.push({ row, item });
+    } else {
+      blocks.push({ kind: 'ad-group', ad, items: [{ row, item }] });
+    }
+  });
+  return blocks;
+}
+
+function AdGroupBlock({
+  ad,
+  listSpacing,
+  children,
+}: {
+  ad: AdSegment;
+  listSpacing: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <li role="presentation" className="list-none my-1.5">
+      <div
+        data-ad-group=""
+        className="rounded ring-1 ring-destructive/45 border-r-4 border-r-destructive"
+      >
+        <div className="flex items-center justify-between gap-2 bg-destructive/15 text-destructive-on-tint border-b border-destructive/30 px-2.5 py-1 text-xs font-medium rounded-tl">
+          <span data-ad-label="" className="truncate">
+            {adBadgeLabel(ad)}
+          </span>
+          <span className="shrink-0 font-mono tabular-nums opacity-80">
+            {formatTimestamp(ad.start)} – {formatTimestamp(ad.end)}
+          </span>
+        </div>
+        <ol className={listSpacing}>{children}</ol>
+      </div>
+    </li>
+  );
+}
 
 interface RowProps {
   row: number;
@@ -85,8 +293,10 @@ interface RowProps {
   neighbours: number;
   re: RegExp | null;
   flashed: boolean;
-  // Ad markers to tint with, or null when ad highlighting is off.
-  markers: AdSegment[] | null;
+  // Whether this row is inside a highlighted ad block.
+  inAd: boolean;
+  // Speaker badge/rail palette map, or null when speaker annotations are off.
+  speakerStyles: Map<string, SpeakerStyle> | null;
   onJump: ((seg: OriginalSegment) => void) | null;
 }
 
@@ -104,66 +314,62 @@ function JumpButton({ seg, onJump, className }: { seg: OriginalSegment; onJump: 
 }
 
 const ParagraphRow = memo(function ParagraphRow({
-  para, row, matchSet, neighbours, re, flashed, markers, onJump,
+  para, row, matchSet, neighbours, re, flashed, inAd, speakerStyles, onJump,
 }: RowProps & { para: { start: number; members: OriginalSegment[] } }) {
-  const ads = markers ? para.members.map((seg) => adFor(seg, markers)) : [];
-  const firstAd = ads.find(Boolean);
+  const paraSpeaker = speakerStyles ? (para.members[0]?.speaker ?? null) : null;
+  const spkStyle = paraSpeaker ? (speakerStyles!.get(paraSpeaker) ?? FALLBACK_SPEAKER_STYLE) : null;
   const hit = onJump ? para.members.find((seg) => matchSet.has(seg)) : undefined;
   return (
     <li
       data-row={row}
-      className={`flex flex-wrap sm:flex-nowrap gap-3 border-l-2 border-l-transparent pl-3 transition-colors duration-500 ${rowBg(flashed, false)}`}
+      data-speaker={paraSpeaker ?? undefined}
+      className={`flex flex-wrap sm:flex-nowrap gap-3 border-l-4 pl-3 pr-3 py-1 transition-colors duration-500 ${
+        spkStyle ? spkStyle.rail : 'border-l-transparent'
+      } ${rowBg(flashed, inAd)}`}
     >
-      <span className="shrink-0 self-start font-mono text-xs tabular-nums text-muted-foreground bg-secondary/40 border border-border px-1.5 py-0.5 rounded mt-0.5">
+      <span
+        title={paraSpeaker ? `Speaker ${paraSpeaker}` : undefined}
+        className={`shrink-0 self-start font-mono text-xs tabular-nums border px-1.5 py-0.5 rounded mt-0.5 ${timestampPillTone(spkStyle)}`}
+      >
         {formatTimestamp(para.start)}
       </span>
       <span className="min-w-0 flex-1 break-words leading-relaxed">
         {para.members.map((seg, j) => (
           <Fragment key={`${seg.start}-${j}`}>
             {j > 0 && ' '}
-            <span
-              className={[
-                ads[j] ? 'bg-destructive/10 rounded-sm box-decoration-clone' : '',
-                mutedClass(seg, matchSet, neighbours),
-              ].filter(Boolean).join(' ') || undefined}
-            >
+            <span className={mutedClass(seg, matchSet, neighbours) || (spkStyle ? spkStyle.text : '') || undefined}>
               <Highlight text={seg.text.trim()} re={re} />
             </span>
           </Fragment>
         ))}
       </span>
-      {firstAd && (
-        <span className={`${badgeBase} ${tint.destructive} shrink-0 self-start`}>
-          {adBadgeLabel(firstAd)}
-        </span>
-      )}
       {hit && onJump && <JumpButton seg={hit} onJump={onJump} className="max-sm:ml-[4.75rem] max-sm:basis-[calc(100%-4.75rem)]" />}
     </li>
   );
 });
 
 const LineRow = memo(function LineRow({
-  seg, row, matchSet, neighbours, re, flashed, markers, onJump,
+  seg, row, matchSet, neighbours, re, flashed, inAd, speakerStyles, onJump,
 }: RowProps & { seg: OriginalSegment }) {
-  const ad = markers ? adFor(seg, markers) : undefined;
+  const spk = speakerStyles && seg.speaker ? seg.speaker : null;
+  const spkStyle = spk ? (speakerStyles!.get(spk) ?? FALLBACK_SPEAKER_STYLE) : null;
   return (
     <li
       data-row={row}
-      className={`flex flex-wrap sm:flex-nowrap gap-3 border-l-2 pl-3 py-1 transition-colors duration-500 ${
-        ad ? 'border-l-destructive' : 'border-l-transparent'
-      } ${rowBg(flashed, !!ad)}`}
+      data-speaker={spk ?? undefined}
+      className={`flex flex-wrap sm:flex-nowrap gap-3 border-l-4 pl-3 pr-3 py-1 transition-colors duration-500 ${
+        spkStyle ? spkStyle.rail : 'border-l-transparent'
+      } ${rowBg(flashed, inAd)}`}
     >
-      <span className="shrink-0 self-start font-mono text-xs tabular-nums text-muted-foreground bg-secondary/40 border border-border px-1.5 py-0.5 rounded mt-0.5">
+      <span
+        title={spk ? `Speaker ${spk}` : undefined}
+        className={`shrink-0 self-start font-mono text-xs tabular-nums border px-1.5 py-0.5 rounded mt-0.5 ${timestampPillTone(spkStyle)}`}
+      >
         {formatTimestamp(seg.start)} - {formatTimestamp(seg.end)}
       </span>
-      <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${mutedClass(seg, matchSet, neighbours)}`}>
+      <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${mutedClass(seg, matchSet, neighbours) || (spkStyle ? spkStyle.text : '')}`}>
         <Highlight text={seg.text} re={re} />
       </span>
-      {ad && (
-        <span className={`${badgeBase} ${tint.destructive} shrink-0 self-start`}>
-          {adBadgeLabel(ad)}
-        </span>
-      )}
       {onJump && matchSet.has(seg) && <JumpButton seg={seg} onJump={onJump} className="max-sm:basis-full" />}
     </li>
   );
@@ -176,7 +382,9 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
   const [search, setSearch] = useState('');
   const [startText, setStartText] = useState('');
   const [endText, setEndText] = useState('');
-  const [highlight, setHighlight] = useState(false);
+  const [highlight, setHighlight] = useState(true);
+  const [showSpeakers, setShowSpeakers] = useState(true);
+  const [selectedSpeakers, setSelectedSpeakers] = useState<ReadonlySet<string>>(() => new Set());
   const [view, setView] = useUiPref('transcriptView');
   const [context, setContext] = useUiPref('transcriptContext');
   const [showAll, setShowAll] = useState(false);
@@ -193,7 +401,18 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
     queryFn: () => (source === 'original' ? getOriginalSegments : getFinalSegments)(slug, episodeId),
   });
   const segments = useMemo(() => query.data?.segments ?? [], [query.data]);
+  const speakers: TranscriptSpeaker[] = useMemo(
+    () => (source === 'original' ? query.data?.speakers ?? [] : []),
+    [source, query.data],
+  );
+  const speakersActive = showSpeakers && source === 'original' && speakers.length > 0;
+  const speakerStyleMap = useMemo(() => {
+    const map = new Map<string, SpeakerStyle>();
+    speakers.forEach((spk, i) => map.set(spk.speakerId, styleForSpeakerIndex(i)));
+    return map;
+  }, [speakers]);
   const markers = useMemo(() => episode.adMarkers ?? [], [episode.adMarkers]);
+  const activeMarkers = highlight && source === 'original' && markers.length > 0 ? markers : null;
 
   const start = parseTimeInput(startText);
   const end = parseTimeInput(endText);
@@ -211,8 +430,12 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
 
   const windowed = useMemo(() => segments.filter((seg) => {
     if (start !== null && seg.end <= start) return false;
-    return end === null || seg.start < end;
-  }), [segments, start, end]);
+    if (end !== null && seg.start >= end) return false;
+    if (speakersActive && selectedSpeakers.size > 0) {
+      return typeof seg.speaker === 'string' && selectedSpeakers.has(seg.speaker);
+    }
+    return true;
+  }), [segments, start, end, speakersActive, selectedSpeakers]);
   const matchSet = useMemo(
     () => new Set(needle ? windowed.filter((seg) => seg.text.toLowerCase().includes(needle)) : []),
     [windowed, needle],
@@ -232,7 +455,15 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
     return out;
   }, [windowed, matchSet, browsing, neighbours]);
   // Paragraphs come from every segment so a filter never moves a boundary.
-  const grouped = useMemo(() => groupParagraphs(segments), [segments]);
+  const grouped = useMemo(
+    () => groupParagraphs(
+      segments,
+      undefined,
+      speakersActive,
+      activeMarkers ? (prev, seg) => adFor(prev, activeMarkers) !== adFor(seg, activeMarkers) : undefined,
+    ),
+    [segments, speakersActive, activeMarkers],
+  );
   const asParagraphs = view === 'paragraphs';
   const filteredParagraphs = useMemo(() => {
     if (!asParagraphs) return [];
@@ -263,8 +494,26 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
   }, [asParagraphs, matchList, filteredParagraphs, matchSet]);
   const cursor = cursorSeg ? matchIndex.get(cursorSeg) : undefined;
   const { shown, reset, reveal, onScroll } = usePagedList(asParagraphs ? filteredParagraphs.length : filtered.length);
-  const visibleParagraphs = filteredParagraphs.slice(0, shown);
-  const visible = asParagraphs ? [] : filtered.slice(0, shown);
+  const visibleParagraphs = useMemo(
+    () => (asParagraphs ? filteredParagraphs.slice(0, shown) : []),
+    [asParagraphs, filteredParagraphs, shown],
+  );
+  const visible = useMemo(
+    () => (asParagraphs ? [] : filtered.slice(0, shown)),
+    [asParagraphs, filtered, shown],
+  );
+  const paragraphBlocks = useMemo(
+    () => (asParagraphs
+      ? groupByAd(visibleParagraphs, (p) => (activeMarkers ? adFor(p.members[0], activeMarkers) : undefined))
+      : []),
+    [asParagraphs, visibleParagraphs, activeMarkers],
+  );
+  const lineBlocks = useMemo(
+    () => (!asParagraphs
+      ? groupByAd(visible, (seg) => (activeMarkers ? adFor(seg, activeMarkers) : undefined))
+      : []),
+    [asParagraphs, visible, activeMarkers],
+  );
   // Row position of each segment in the rendered list.
   const posBySeg = useMemo(() => {
     const map = new Map<OriginalSegment, number>();
@@ -320,13 +569,30 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
     searchRef.current?.focus();
   };
   const onJump = browsing ? null : showInTranscript;
-  const rowProps = { matchSet, neighbours, re, onJump, markers: highlight && source === 'original' ? markers : null };
+  const rowProps = {
+    matchSet,
+    neighbours,
+    re,
+    onJump,
+    speakerStyles: speakersActive ? speakerStyleMap : null,
+  };
 
   const onFilter = (apply: () => void) => {
     apply();
     reset();
     setShowAll(false);
     setCursorSeg(null);
+  };
+
+  const toggleSpeaker = (speakerId: string) => {
+    onFilter(() => {
+      setSelectedSpeakers((prev) => {
+        const next = new Set(prev);
+        if (next.has(speakerId)) next.delete(speakerId);
+        else next.add(speakerId);
+        return next;
+      });
+    });
   };
 
   const status = query.error instanceof ApiError ? query.error.status : undefined;
@@ -474,7 +740,57 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
               labelClassName="text-sm text-muted-foreground"
             />
           )}
+          {source === 'original' && speakers.length > 0 && (
+            <Checkbox
+              checked={showSpeakers}
+              onChange={(checked) => {
+                onFilter(() => {
+                  setShowSpeakers(checked);
+                  if (!checked) setSelectedSpeakers(new Set());
+                });
+              }}
+              label="Show speakers"
+              className="min-h-11"
+              labelClassName="text-sm text-muted-foreground"
+            />
+          )}
         </div>
+        {speakersActive && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by speaker">
+            <span className={`${filterLabel} mb-0`}>Speakers</span>
+            {speakers.map((spk) => {
+              const style = speakerStyleMap.get(spk.speakerId) ?? FALLBACK_SPEAKER_STYLE;
+              const selected = selectedSpeakers.has(spk.speakerId);
+              const dimmed = selectedSpeakers.size > 0 && !selected;
+              return (
+                <button
+                  key={spk.speakerId}
+                  type="button"
+                  aria-pressed={selected}
+                  title={`${spk.speakerId} — ${formatTimestamp(spk.totalSeconds)} (${(spk.share * 100).toFixed(1)}%, ${spk.turnCount} ${spk.turnCount === 1 ? 'turn' : 'turns'})`}
+                  onClick={() => toggleSpeaker(spk.speakerId)}
+                  className={`${badgeBase} ${style.chip} ${focusRing} cursor-pointer transition-opacity ${
+                    selected ? `ring-1 ${style.ring}` : ''
+                  } ${dimmed ? 'opacity-55 hover:opacity-90' : ''}`}
+                >
+                  <span className="font-mono font-semibold">{spk.speakerId}</span>
+                  <span className="ml-1.5 tabular-nums opacity-85">
+                    {Math.round(spk.share * 100)}% · {formatTimestamp(spk.totalSeconds)}
+                  </span>
+                </button>
+              );
+            })}
+            {selectedSpeakers.size > 0 && (
+              <button
+                type="button"
+                onClick={() => onFilter(() => setSelectedSpeakers(new Set()))}
+                className={`${btnBase} ${btnGhost} text-xs px-2 py-0.5`}
+              >
+                All speakers
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div ref={listRef} className="h-[60dvh] min-h-80 sm:h-[70dvh] overflow-y-auto p-4" onScroll={onScroll}>
@@ -496,17 +812,33 @@ function TranscriptViewer({ slug, episodeId, episode, focusTime }: Props) {
         {segments.length > 0 && filtered.length === 0 && (
           <p className="text-sm text-muted-foreground">No segments match the current filters.</p>
         )}
-        {asParagraphs && visibleParagraphs.length > 0 && (
-          <ol className="text-sm space-y-3">
-            {visibleParagraphs.map((para, i) => (
-              <ParagraphRow key={`${para.start}-${i}`} para={para} row={i} flashed={i === flashedPos} {...rowProps} />
+        {asParagraphs && paragraphBlocks.length > 0 && (
+          <ol className="text-sm space-y-1">
+            {paragraphBlocks.map((block) => (
+              block.kind === 'item'
+                ? <ParagraphRow key={`${block.item.start}-${block.row}`} para={block.item} row={block.row} flashed={block.row === flashedPos} inAd={false} {...rowProps} />
+                : (
+                  <AdGroupBlock key={`ad-${block.ad.start}-${block.items[0].row}`} ad={block.ad} listSpacing="space-y-1">
+                    {block.items.map(({ row, item }) => (
+                      <ParagraphRow key={`${item.start}-${row}`} para={item} row={row} flashed={row === flashedPos} inAd {...rowProps} />
+                    ))}
+                  </AdGroupBlock>
+                )
             ))}
           </ol>
         )}
-        {!asParagraphs && visible.length > 0 && (
+        {!asParagraphs && lineBlocks.length > 0 && (
           <ol className="text-sm space-y-px">
-            {visible.map((seg, i) => (
-              <LineRow key={`${seg.start}-${i}`} seg={seg} row={i} flashed={i === flashedPos} {...rowProps} />
+            {lineBlocks.map((block) => (
+              block.kind === 'item'
+                ? <LineRow key={`${block.item.start}-${block.row}`} seg={block.item} row={block.row} flashed={block.row === flashedPos} inAd={false} {...rowProps} />
+                : (
+                  <AdGroupBlock key={`ad-${block.ad.start}-${block.items[0].row}`} ad={block.ad} listSpacing="space-y-px">
+                    {block.items.map(({ row, item }) => (
+                      <LineRow key={`${item.start}-${row}`} seg={item} row={row} flashed={row === flashedPos} inAd {...rowProps} />
+                    ))}
+                  </AdGroupBlock>
+                )
             ))}
           </ol>
         )}

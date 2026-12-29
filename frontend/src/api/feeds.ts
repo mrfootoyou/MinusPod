@@ -113,11 +113,20 @@ export interface OriginalSegment {
   end: number;
   text: string;
   words?: TranscriptWord[];
+  speaker?: string | null;
+}
+
+export interface TranscriptSpeaker {
+  speakerId: string;
+  totalSeconds: number;
+  share: number;
+  turnCount: number;
 }
 
 interface OriginalSegmentsResponse {
   episodeId: string;
   segments: OriginalSegment[];
+  speakers?: TranscriptSpeaker[];
 }
 
 export async function getOriginalSegments(

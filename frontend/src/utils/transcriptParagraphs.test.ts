@@ -70,4 +70,10 @@ describe('groupParagraphs', () => {
     expect(p[0].segments[0]).toBe(segs[0]);
     expect(p[0].end).toBe(p[0].segments[p[0].segments.length - 1].end);
   });
+
+  it('breaks when extraBreak returns true even with zero gap and short duration', () => {
+    const segs = build([[1, 0, 'a'], [1, 0, 'b'], [1, 0, 'c']]);
+    const p = groupParagraphs(segs, 0.5, true, (_prev, seg) => seg.text === 'b');
+    expect(p.map((x) => x.segments.map((s) => s.text))).toEqual([['a'], ['b', 'c']]);
+  });
 });

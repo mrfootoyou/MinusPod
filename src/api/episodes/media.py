@@ -1,6 +1,7 @@
 """Audio, peaks and transcript routes."""
 
 import json
+import logging
 import time
 
 from flask import Response, request, send_file, abort
@@ -15,11 +16,14 @@ from storage import is_chapter_image_filename
 from utils.audio import get_audio_duration
 import audio_peaks
 from audio_peaks import PeaksError
+import speaker_diarizer
 from split_planning import build_split_candidates, build_split_pieces
 from utils.markers import find_marker_in_list
 from utils.text import extract_timed_spans_in_range
 from utils.ttl_cache import TTLCache
 from api.episodes import common
+
+logger = logging.getLogger('podcast.api')
 
 
 PEAKS_RETRY_AFTER_SECONDS = 5
@@ -71,6 +75,33 @@ def get_original_transcript(slug, episode_id):
     })
 
 
+def attach_diarization_to_segments(segments, stored):
+    """Attach validated speaker IDs to segment copies and return API speaker metadata."""
+    if not segments or not stored:
+        return segments, None
+    summary = speaker_diarizer.DiarizationSummary.from_dict(
+        stored,
+        expected_segments_hash=speaker_diarizer.segments_fingerprint(segments),
+        expected_segment_count=len(segments),
+    )
+    if summary is None or not summary.speakers:
+        return segments, None
+    enriched = [
+        {**seg, 'speaker': spk}
+        for seg, spk in zip(segments, summary.segment_speakers, strict=True)
+    ]
+    speakers = [
+        {
+            'speakerId': s.speaker_id,
+            'totalSeconds': s.total_seconds,
+            'share': round(s.share, 4),
+            'turnCount': s.turn_count,
+        }
+        for s in summary.speakers
+    ]
+    return enriched, speakers
+
+
 @api.route('/feeds/<slug>/episodes/<episode_id>/original-segments', methods=['GET'])
 @log_request
 def get_original_segments(slug, episode_id):
@@ -81,10 +112,21 @@ def get_original_segments(slug, episode_id):
     if segments is None:
         return error_response('Original segments not found', 404)
 
-    return json_response({
+    stored = None
+    if hasattr(db, 'get_diarization'):
+        try:
+            stored = db.get_diarization(slug, episode_id)
+        except Exception as exc:
+            logger.warning(f"[{slug}:{episode_id}] Could not read diarization for original-segments: {exc}")
+
+    out_segments, speakers = attach_diarization_to_segments(segments, stored)
+    payload = {
         'episodeId': episode_id,
-        'segments': segments
-    })
+        'segments': out_segments,
+    }
+    if speakers is not None:
+        payload['speakers'] = speakers
+    return json_response(payload)
 
 
 @api.route('/feeds/<slug>/episodes/<episode_id>/final-segments', methods=['GET'])

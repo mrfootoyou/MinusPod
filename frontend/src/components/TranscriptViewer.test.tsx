@@ -80,10 +80,19 @@ describe('TranscriptViewer', () => {
   it('highlights ad rows only in original mode', async () => {
     renderViewer();
     await waitFor(() => screen.getByText('Welcome to the show.'));
-    await userEvent.click(screen.getByLabelText('Highlight ads'));
+    const checkbox = screen.getByLabelText('Highlight ads') as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
     expect(screen.getByText('Acme')).toBeTruthy();
     const row = screen.getByText(/brought to you by/).closest('li');
-    expect(row?.className).toContain('border-l-destructive');
+    expect(row?.className).toContain('bg-destructive/10');
+    expect(row?.className).toContain('border-l-transparent');
+    expect(row?.className).not.toContain('border-l-destructive');
+    await userEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+    expect(screen.queryByText('Acme')).toBeNull();
+    expect(screen.getByText(/brought to you by/).closest('li')?.className).toContain('bg-transparent');
+    await userEvent.click(checkbox);
+    expect(screen.getByText('Acme')).toBeTruthy();
     await userEvent.selectOptions(screen.getByLabelText('Source'), 'processed');
     await waitFor(() => expect(screen.queryByText(/brought to you by/)).toBeNull());
     expect(mockFinal).toHaveBeenCalledWith('example-podcast', 'a1b2c3d4e5f6');
@@ -160,9 +169,11 @@ describe('TranscriptViewer paragraphs', () => {
   it('renders paragraphs by default with one start label each', async () => {
     renderViewer(adEpisode);
     await waitFor(() => screen.getByText(/Welcome to the show\./));
-    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    // Highlight ads defaults on, so segment 6-8 (non-ad) and 8-10 (ad) split into 4 paragraphs.
+    expect(screen.getAllByRole('listitem')).toHaveLength(4);
     expect(screen.getByText('0:00')).toBeTruthy();
     expect(screen.getByText('0:06')).toBeTruthy();
+    expect(screen.getByText('0:08')).toBeTruthy();
     expect(screen.getByText('0:12')).toBeTruthy();
     expect(screen.queryByText('0:00 - 0:02')).toBeNull();
     expect(screen.getAllByRole('listitem')[0].textContent).toContain('Welcome to the show. Today we talk batteries.');
@@ -176,7 +187,7 @@ describe('TranscriptViewer paragraphs', () => {
     expect(screen.getByText('0:00 - 0:02')).toBeTruthy();
     expect(getUiPrefs().transcriptView).toBe('lines');
     await userEvent.click(screen.getByRole('button', { name: 'Paragraphs' }));
-    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.getAllByRole('listitem')).toHaveLength(4);
     expect(getUiPrefs().transcriptView).toBe('paragraphs');
   });
 
@@ -197,15 +208,24 @@ describe('TranscriptViewer paragraphs', () => {
     expect(screen.getByText('1 match in 6 segments')).toBeTruthy();
   });
 
-  it('highlights only the ad member inside its paragraph', async () => {
+  it('breaks paragraphs on ad boundaries and highlights the ad paragraph', async () => {
     renderViewer(adEpisode);
     await waitFor(() => screen.getByText(/Welcome to the show\./));
+    // Highlight ads is on by default: segment 6-8 (non-ad) and segment 8-10 (ad) split into separate paragraphs.
+    expect(screen.getAllByRole('listitem')).toHaveLength(4);
+    const adRow = screen.getByText('Use code SAVE at checkout.').closest('li');
+    const nonAdRow = screen.getByText('This episode is brought to you by Acme.').closest('li');
+    expect(adRow?.className).toContain('bg-destructive/10');
+    expect(adRow?.className).toContain('border-l-transparent');
+    expect(nonAdRow?.className).toContain('bg-transparent');
+    expect(nonAdRow?.className).not.toContain('bg-destructive');
+    expect(adRow?.closest('[data-ad-group]')?.querySelector('[data-ad-label]')?.textContent).toBe('Acme');
+    expect(nonAdRow?.closest('[data-ad-group]')).toBeNull();
+    // Unchecking Highlight ads merges segments 6-8 and 8-10 back into one paragraph and removes the ad block.
     await userEvent.click(screen.getByLabelText('Highlight ads'));
-    const adSpan = screen.getByText('Use code SAVE at checkout.');
-    expect(adSpan.className).toContain('bg-destructive/10');
-    expect(adSpan.closest('li')?.className).not.toContain('bg-destructive');
-    expect(screen.getByText('This episode is brought to you by Acme.').className).not.toContain('bg-destructive');
-    expect(screen.getByText('Acme', { selector: 'span.shrink-0' })).toBeTruthy();
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(document.querySelectorAll('[data-ad-group]')).toHaveLength(0);
+    expect(screen.getByText('Use code SAVE at checkout.').closest('li')?.className).toContain('bg-transparent');
   });
 
   it('falls back to paragraphs when storage throws', async () => {
@@ -214,7 +234,7 @@ describe('TranscriptViewer paragraphs', () => {
     try {
       renderViewer(adEpisode);
       await waitFor(() => screen.getByText(/Welcome to the show\./));
-      expect(screen.getAllByRole('listitem')).toHaveLength(3);
+      expect(screen.getAllByRole('listitem')).toHaveLength(4);
       await userEvent.click(screen.getByRole('button', { name: 'Lines' }));
       expect(screen.getAllByRole('listitem')).toHaveLength(PSEGS.length);
     } finally {
@@ -390,10 +410,10 @@ describe('TranscriptViewer ad badge labels', () => {
       setUiPref('transcriptView', view);
       renderViewer(labelEpisode);
       await waitFor(() => screen.getByText('Named sponsor segment.'));
-      await userEvent.click(screen.getByLabelText('Highlight ads'));
+      expect((screen.getByLabelText('Highlight ads') as HTMLInputElement).checked).toBe(true);
 
       const badgeFor = (text: string) =>
-        screen.getByText(text).closest('li')?.querySelector('span.bg-destructive\\/20')?.textContent;
+        screen.getByText(text).closest('[data-ad-group]')?.querySelector('[data-ad-label]')?.textContent;
 
       expect(badgeFor('Named sponsor segment.')).toBe('Acme');
       expect(badgeFor('Unnamed sponsor segment.')).toBe('Ad');
@@ -404,4 +424,301 @@ describe('TranscriptViewer ad badge labels', () => {
       expect(badgeFor('Uncategorized legacy segment.')).toBe('Ad');
     },
   );
+});
+
+describe('TranscriptViewer speakers', () => {
+  const SPK_SEGS = [
+    { start: 0, end: 2, text: 'Host opening.', speaker: 'S0' },
+    { start: 2, end: 4, text: 'Guest reply.', speaker: 'S1' },
+    { start: 4, end: 6, text: 'Unassigned pause.', speaker: null },
+  ];
+  const SPK_LIST = [
+    { speakerId: 'S0', totalSeconds: 2, share: 0.5, turnCount: 1 },
+    { speakerId: 'S1', totalSeconds: 2, share: 0.5, turnCount: 1 },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    reloadUiPrefsFromStorage();
+    mockOriginal.mockResolvedValue({
+      episodeId: 'a1b2c3d4e5f6',
+      segments: SPK_SEGS,
+      speakers: SPK_LIST,
+    });
+  });
+
+  it('mirrors rail colors on unselected chips and toggles outer selection ring and filtering', async () => {
+    setUiPref('transcriptView', 'lines');
+    renderViewer();
+    await waitFor(() => screen.getByText('Host opening.'));
+    expect((screen.getByLabelText('Show speakers') as HTMLInputElement).checked).toBe(true);
+
+    const s0Chip = screen.getByRole('button', { name: /S0/ });
+    const s1Chip = screen.getByRole('button', { name: /S1/ });
+
+    expect(s0Chip.getAttribute('aria-pressed')).toBe('false');
+    expect(s0Chip.className).toContain('border-l-4');
+    expect(s0Chip.className).toContain('border-l-c-blue');
+    expect(s0Chip.className).not.toContain('ring-c-blue');
+
+    expect(s1Chip.getAttribute('aria-pressed')).toBe('false');
+    expect(s1Chip.className).toContain('border-l-4');
+    expect(s1Chip.className).toContain('border-l-warning');
+
+    await userEvent.click(s1Chip);
+    expect(s1Chip.getAttribute('aria-pressed')).toBe('true');
+    expect(s1Chip.className).toContain('ring-1');
+    expect(s1Chip.className).toContain('ring-warning');
+    expect(s1Chip.className).not.toContain('ring-inset');
+    expect(screen.queryByText('Host opening.')).toBeNull();
+    expect(screen.getByText('Guest reply.')).toBeTruthy();
+    expect(screen.queryByText('Unassigned pause.')).toBeNull();
+
+    await userEvent.click(s0Chip);
+    expect(s0Chip.getAttribute('aria-pressed')).toBe('true');
+    expect(s0Chip.className).toContain('ring-1');
+    expect(s0Chip.className).toContain('ring-c-blue');
+    expect(s0Chip.className).not.toContain('ring-inset');
+    expect(screen.getByText('Host opening.')).toBeTruthy();
+    expect(screen.getByText('Guest reply.')).toBeTruthy();
+  });
+
+  it.each(['lines', 'paragraphs'] as const)(
+    'tints timestamp pills for assigned rows in %s view and leaves unassigned rows neutral',
+    async (view) => {
+      setUiPref('transcriptView', view);
+      renderViewer();
+      await waitFor(() => screen.getByText('Host opening.'));
+      expect((screen.getByLabelText('Show speakers') as HTMLInputElement).checked).toBe(true);
+
+      const hostRow = screen.getByText('Host opening.').closest('li')!;
+      const guestRow = screen.getByText('Guest reply.').closest('li')!;
+      const unassignedRow = screen.getByText('Unassigned pause.').closest('li')!;
+
+      const hostPill = hostRow.querySelector('span.font-mono')!;
+      const guestPill = guestRow.querySelector('span.font-mono')!;
+      const unassignedPill = unassignedRow.querySelector('span.font-mono')!;
+
+      expect(hostPill.className).toContain('bg-c-blue/20');
+      expect(hostPill.className).toContain('text-c-blue-on-tint');
+      expect(hostPill.className).toContain('border-c-blue/40');
+
+      expect(guestPill.className).toContain('bg-warning/20');
+      expect(guestPill.className).toContain('text-warning-on-tint');
+      expect(guestPill.className).toContain('border-warning/40');
+
+      expect(unassignedRow.className).toContain('border-l-transparent');
+      expect(unassignedPill.className).toContain('bg-secondary/40');
+      expect(unassignedPill.className).toContain('border-border');
+
+      await userEvent.click(screen.getByLabelText('Show speakers'));
+      expect(screen.queryByRole('group', { name: 'Filter by speaker' })).toBeNull();
+      const hostRowOff = screen.getByText('Host opening.').closest('li')!;
+      expect(hostRowOff.className).toContain('border-l-transparent');
+      expect(hostRowOff.querySelector('span.font-mono')!.className).toContain('bg-secondary/40');
+    },
+  );
+
+  it('uses distinct lime, indigo, and success slots for S4-S6 without primary, destructive, pink, or neutral', async () => {
+    const sevenSpeakers = Array.from({ length: 7 }, (_, i) => ({
+      speakerId: `S${i}`,
+      totalSeconds: 10,
+      share: 1 / 7,
+      turnCount: 1,
+    }));
+    const sevenSegs = sevenSpeakers.map((s, i) => ({
+      start: i * 2,
+      end: i * 2 + 2,
+      text: `Line by ${s.speakerId}.`,
+      speaker: s.speakerId,
+    }));
+    mockOriginal.mockResolvedValue({
+      episodeId: 'a1b2c3d4e5f6',
+      segments: sevenSegs,
+      speakers: sevenSpeakers,
+    });
+    setUiPref('transcriptView', 'lines');
+    renderViewer();
+    await waitFor(() => screen.getByText('Line by S6.'));
+    expect((screen.getByLabelText('Show speakers') as HTMLInputElement).checked).toBe(true);
+
+    const s4Chip = screen.getByRole('button', { name: /S4/ });
+    const s5Chip = screen.getByRole('button', { name: /S5/ });
+    const s6Chip = screen.getByRole('button', { name: /S6/ });
+
+    expect(s4Chip.className).toContain('border-l-lime-600');
+    expect(s5Chip.className).toContain('border-l-indigo-600');
+    expect(s6Chip.className).toContain('border-l-success');
+
+    for (const s of sevenSpeakers) {
+      const chip = screen.getByRole('button', { name: new RegExp(s.speakerId) });
+      expect(chip.className).not.toContain('primary');
+      expect(chip.className).not.toContain('destructive');
+      expect(chip.className).not.toContain('c-pink');
+      expect(chip.className).not.toContain('bg-muted');
+    }
+  });
+
+  it.each(['lines', 'paragraphs'] as const)(
+    'merges consecutive rows from the same ad into one block and splits adjacent ads in %s view',
+    async (view) => {
+      const adSegs = [
+        { start: 0, end: 2, text: 'Show intro.', speaker: 'S0' },
+        { start: 4, end: 6, text: 'ADT line one.', speaker: 'S1' },
+        { start: 8, end: 10, text: 'ADT line two.', speaker: 'S1' },
+        { start: 12, end: 14, text: 'Mazda line one.', speaker: 'S6' },
+        { start: 16, end: 18, text: 'Mazda line two.', speaker: null },
+        { start: 20, end: 22, text: 'Back to show.', speaker: 'S0' },
+      ];
+      const adEp = {
+        ...episode,
+        adMarkers: [
+          { start: 4, end: 10, confidence: 0.9, sponsor: 'ADT' },
+          { start: 12, end: 18, confidence: 0.9, sponsor: 'Mazda' },
+        ],
+      } as unknown as EpisodeDetail;
+      mockOriginal.mockResolvedValue({
+        episodeId: 'a1b2c3d4e5f6',
+        segments: adSegs,
+      });
+      setUiPref('transcriptView', view);
+      renderViewer(adEp);
+      await waitFor(() => screen.getByText('ADT line one.'));
+      expect((screen.getByLabelText('Highlight ads') as HTMLInputElement).checked).toBe(true);
+
+      const groups = document.querySelectorAll('[data-ad-group]');
+      expect(groups).toHaveLength(2);
+      expect(groups[0].className).toContain('border-r-4');
+      expect(groups[0].className).toContain('border-r-destructive');
+      expect(groups[1].className).toContain('border-r-4');
+      expect(groups[1].className).toContain('border-r-destructive');
+      expect(groups[0].querySelectorAll('[data-ad-label]')).toHaveLength(1);
+      expect(groups[0].querySelector('[data-ad-label]')?.textContent).toBe('ADT');
+      expect(groups[0].textContent).toContain('0:04 – 0:10');
+      expect(groups[1].querySelectorAll('[data-ad-label]')).toHaveLength(1);
+      expect(groups[1].querySelector('[data-ad-label]')?.textContent).toBe('Mazda');
+      expect(groups[1].textContent).toContain('0:12 – 0:18');
+      expect(screen.getAllByText('ADT')).toHaveLength(1);
+      expect(screen.getAllByText('Mazda')).toHaveLength(1);
+      expect(screen.getByText('ADT line one.').closest('[data-ad-group]')).toBe(groups[0]);
+      expect(screen.getByText('ADT line two.').closest('[data-ad-group]')).toBe(groups[0]);
+      expect(screen.getByText('Mazda line one.').closest('[data-ad-group]')).toBe(groups[1]);
+      expect(screen.getByText('Mazda line two.').closest('[data-ad-group]')).toBe(groups[1]);
+      expect(screen.getByText('Show intro.').closest('[data-ad-group]')).toBeNull();
+      expect(screen.getByText('Back to show.').closest('[data-ad-group]')).toBeNull();
+    },
+  );
+
+  it('keeps speaker colors on the rail and timestamp pill only without filling the text area', async () => {
+    const sevenSpeakers = Array.from({ length: 7 }, (_, i) => ({
+      speakerId: `S${i}`,
+      totalSeconds: 10,
+      share: 1 / 7,
+      turnCount: 1,
+    }));
+    const mixedSegs = [
+      { start: 0, end: 2, text: 'Host row.', speaker: 'S0' },
+      { start: 4, end: 6, text: 'Guest ad row.', speaker: 'S1' },
+      { start: 8, end: 10, text: 'Success ad row.', speaker: 'S6' },
+      { start: 12, end: 14, text: 'Unassigned ad row.', speaker: null },
+    ];
+    const adEp = {
+      ...episode,
+      adMarkers: [{ start: 4, end: 14, confidence: 0.9, sponsor: 'Acme' }],
+    } as unknown as EpisodeDetail;
+    mockOriginal.mockResolvedValue({
+      episodeId: 'a1b2c3d4e5f6',
+      segments: mixedSegs,
+      speakers: sevenSpeakers,
+    });
+    setUiPref('transcriptView', 'lines');
+    renderViewer(adEp);
+    await waitFor(() => screen.getByText('Host row.'));
+    expect((screen.getByLabelText('Highlight ads') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('Show speakers') as HTMLInputElement).checked).toBe(true);
+
+    const hostRow = screen.getByText('Host row.').closest('li')!;
+    const guestAdRow = screen.getByText('Guest ad row.').closest('li')!;
+    const successAdRow = screen.getByText('Success ad row.').closest('li')!;
+    const unassignedAdRow = screen.getByText('Unassigned ad row.').closest('li')!;
+
+    expect(hostRow.className).toContain('bg-transparent');
+    expect(hostRow.className).not.toContain('bg-c-blue/10');
+    expect(hostRow.className).toContain('border-l-c-blue');
+    expect(hostRow.querySelector('span.font-mono')!.className).toContain('bg-c-blue/20');
+
+    expect(guestAdRow.className).toContain('bg-destructive/10');
+    expect(guestAdRow.className).not.toContain('bg-warning/10');
+    expect(guestAdRow.className).toContain('border-l-warning');
+    expect(guestAdRow.querySelector('span.font-mono')!.className).toContain('bg-warning/20');
+
+    expect(successAdRow.className).toContain('bg-destructive/10');
+    expect(successAdRow.className).not.toContain('bg-success/10');
+    expect(successAdRow.className).toContain('border-l-success');
+    expect(successAdRow.querySelector('span.font-mono')!.className).toContain('bg-success/20');
+
+    expect(unassignedAdRow.className).toContain('bg-destructive/10');
+    expect(unassignedAdRow.className).toContain('border-l-transparent');
+    expect(unassignedAdRow.querySelector('span.font-mono')!.className).toContain('bg-secondary/40');
+  });
+
+  it('gives S0-S6 solid styles, S7-S13 hatched styles, and S14+ hollow ticked styles with constant 4px rails', async () => {
+    const fifteenSpeakers = Array.from({ length: 15 }, (_, i) => ({
+      speakerId: `S${i}`,
+      totalSeconds: 10,
+      share: 1 / 15,
+      turnCount: 1,
+    }));
+    const fifteenSegs = fifteenSpeakers.map((s, i) => ({
+      start: i * 2,
+      end: i * 2 + 2,
+      text: `Utterance ${s.speakerId}.`,
+      speaker: s.speakerId,
+    }));
+    mockOriginal.mockResolvedValue({
+      episodeId: 'a1b2c3d4e5f6',
+      segments: fifteenSegs,
+      speakers: fifteenSpeakers,
+    });
+    setUiPref('transcriptView', 'lines');
+    renderViewer();
+    await waitFor(() => screen.getByText('Utterance S14.'));
+
+    const chipClasses = new Set<string>();
+    for (let i = 0; i < 15; i++) {
+      const id = `S${i}`;
+      const chip = screen.getByRole('button', { name: new RegExp(`^${id}\\b`) });
+      const row = screen.getByText(`Utterance ${id}.`).closest('li')!;
+      const pill = row.querySelector('span.font-mono')!;
+      chipClasses.add(chip.className);
+
+      expect(row.className).toContain('border-l-4');
+      expect(row.className).toContain('pl-3');
+      expect(row.className).not.toContain('border-l-2');
+      expect(row.className).not.toContain('border-dashed');
+
+      if (i < 7) {
+        expect(chip.className).not.toContain('repeating-linear-gradient');
+        expect(chip.className).not.toContain('bg-transparent');
+        expect(row.className).not.toContain('repeating-linear-gradient');
+        expect(pill.className).not.toContain('repeating-linear-gradient');
+        expect(pill.className).not.toContain('bg-transparent');
+      } else if (i < 14) {
+        expect(chip.className).toContain('repeating-linear-gradient(-45deg');
+        expect(row.className).toContain('repeating-linear-gradient(-45deg');
+        expect(pill.className).toContain('repeating-linear-gradient(-45deg');
+      } else {
+        expect(chip.className).toContain('bg-transparent');
+        expect(chip.className).toContain('repeating-linear-gradient(0deg');
+        expect(row.className).toContain('repeating-linear-gradient(0deg');
+        expect(pill.className).toContain('bg-transparent');
+      }
+    }
+
+    expect(chipClasses.size).toBe(15);
+    expect(screen.getByRole('button', { name: /^S7\b/ }).className).toContain('--c-purple');
+    expect(screen.getByRole('button', { name: /^S12\b/ }).className).toContain('--c-blue');
+    expect(screen.getByRole('button', { name: /^S13\b/ }).className).toContain('--warning');
+  });
 });

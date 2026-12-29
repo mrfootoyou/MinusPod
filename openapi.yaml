@@ -2595,6 +2595,21 @@ paths:
                           type: number
                         text:
                           type: string
+                        speaker:
+                          type: [string, 'null']
+                  speakers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        speakerId:
+                          type: string
+                        totalSeconds:
+                          type: number
+                        share:
+                          type: number
+                        turnCount:
+                          type: integer
         '404':
           $ref: '#/components/responses/NotFound'
 

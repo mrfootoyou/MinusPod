@@ -396,3 +396,43 @@ def test_short_cue_prefers_local_speaker_over_weak_nonlocal_match():
     assert labels[6] == labels[7] == 'S2'
     assert labels[4] == 'S1'
     assert labels[5] == 'S2'
+
+
+def test_attach_diarization_to_segments_valid_missing_and_stale():
+    from api.episodes.media import attach_diarization_to_segments
+
+    segs = [
+        {'start': 0.0, 'end': 10.0, 'text': 'Host intro.'},
+        {'start': 10.0, 'end': 25.0, 'text': 'Guest answer.'},
+    ]
+
+    # Missing stored diarization leaves segments untouched and speakers None.
+    out_none, spks_none = attach_diarization_to_segments(segs, None)
+    assert out_none is segs
+    assert spks_none is None
+
+    summary = speaker_diarizer.DiarizationSummary(
+        segment_speakers=['S0', 'S1'],
+        speakers=[
+            speaker_diarizer.SpeakerStat('S0', 10.0, 0.4, 1),
+            speaker_diarizer.SpeakerStat('S1', 15.0, 0.6, 1),
+        ],
+        stats={'speaker_count': 2},
+    )
+    stored = summary.to_dict(segments_hash=speaker_diarizer.segments_fingerprint(segs))
+
+    out_ok, spks_ok = attach_diarization_to_segments(segs, stored)
+    assert out_ok == [
+        {'start': 0.0, 'end': 10.0, 'text': 'Host intro.', 'speaker': 'S0'},
+        {'start': 10.0, 'end': 25.0, 'text': 'Guest answer.', 'speaker': 'S1'},
+    ]
+    assert 'speaker' not in segs[0] and 'speaker' not in segs[1]
+    assert spks_ok == [
+        {'speakerId': 'S0', 'totalSeconds': 10.0, 'share': 0.4, 'turnCount': 1},
+        {'speakerId': 'S1', 'totalSeconds': 15.0, 'share': 0.6, 'turnCount': 1},
+    ]
+
+    # Stale hash or mismatched segment count degrades cleanly to untouched segments.
+    stale_hash = {**stored, 'segments_hash': '0' * 16}
+    assert attach_diarization_to_segments(segs, stale_hash) == (segs, None)
+    assert attach_diarization_to_segments(segs[:1], stored) == (segs[:1], None)

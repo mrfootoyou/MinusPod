@@ -42,6 +42,8 @@ export function gapThreshold(segs: readonly TimedText[]): number {
 export function groupParagraphs<T extends TimedText>(
   segs: readonly T[],
   threshold: number = gapThreshold(segs),
+  breakOnSpeaker = true,
+  extraBreak?: (prev: T, seg: T) => boolean,
 ): Paragraph<T>[] {
   const out: Paragraph<T>[] = [];
   let cur: Paragraph<T> | null = null;
@@ -49,12 +51,13 @@ export function groupParagraphs<T extends TimedText>(
     if (cur) {
       const prev = cur.segments[cur.segments.length - 1];
       const gap = seg.start - prev.end;
-      const speakerChange = 'speaker' in seg && 'speaker' in prev && seg.speaker !== prev.speaker;
+      const speakerChange = breakOnSpeaker && 'speaker' in seg && 'speaker' in prev && seg.speaker !== prev.speaker;
       const dur = prev.end - cur.start;
       const brk = gap > threshold
         || (dur >= TARGET_PARAGRAPH_SECONDS && SENTENCE_END.test(prev.text))
         || dur >= MAX_PARAGRAPH_SECONDS
-        || speakerChange;
+        || speakerChange
+        || Boolean(extraBreak?.(prev, seg));
       if (!brk) {
         cur.segments.push(seg);
         cur.end = Math.max(cur.end, seg.end);
