@@ -27,14 +27,20 @@ from cancel import STOP_EXCEPTIONS, _check_cancel
 from config import (
     DIARIZATION_ASSIGN_THRESHOLD,
     DIARIZATION_CLUSTER_THRESHOLD,
+    DIARIZATION_CONTIGUOUS_GAP_SECONDS,
+    DIARIZATION_LOCAL_WINDOW_SECONDS,
     DIARIZATION_MAX_WINDOW_SECONDS,
     DIARIZATION_MERGE_THRESHOLD,
     DIARIZATION_MIN_CLUSTER_SECONDS,
+    DIARIZATION_MIN_CLUSTER_WORDS,
     DIARIZATION_MIN_EMBED_SECONDS,
+    DIARIZATION_MIN_MAX_TURN_SECONDS,
+    DIARIZATION_MIN_SPEAKER_WORDS,
     DIARIZATION_MODEL_FILENAME,
     DIARIZATION_MODEL_REPO,
     DIARIZATION_MODEL_REVISION,
     DIARIZATION_NEIGHBOR_TOLERANCE_SECONDS,
+    DIARIZATION_NONLOCAL_ASSIGN_THRESHOLD,
     DIARIZATION_TARGET_CHUNK_SECONDS,
 )
 from utils import subprocess_registry
@@ -54,7 +60,7 @@ HIGH_FREQ = 8000.0
 LOG_EPS = np.float32(1.1920929e-7)
 _TINY_WINDOW_SECONDS = 0.4
 _CANCEL_CHECK_EVERY = 50
-DIARIZATION_SCHEMA_VERSION = 1
+DIARIZATION_SCHEMA_VERSION = 2
 
 
 def segments_fingerprint(segments: list[dict[str, Any]]) -> str:
@@ -145,6 +151,7 @@ class AudioWindow:
     seg_index: int
     start: float
     end: float
+    word_count: int = 0
 
     @property
     def duration(self) -> float:
@@ -298,6 +305,68 @@ def _valid_word_boundaries(segment: dict[str, Any]) -> list[float]:
     return bounds
 
 
+def _segment_word_count(segment: dict[str, Any]) -> int:
+    return len((segment.get('text') or '').split())
+
+
+def _window_word_count(
+    segment: dict[str, Any],
+    start: float,
+    end: float,
+    seg_dur: float,
+) -> int:
+    """Count words assigned to a window using word timestamps when valid."""
+    words = segment.get('words')
+    if isinstance(words, list) and words:
+        count = 0
+        valid = True
+        for wd in words:
+            if not isinstance(wd, dict):
+                valid = False
+                break
+            ws = wd.get('start')
+            we = wd.get('end')
+            if not isinstance(ws, (int, float)) or not isinstance(we, (int, float)):
+                valid = False
+                break
+            mid = 0.5 * (float(ws) + float(we))
+            if start - 1e-4 <= mid <= end + 1e-4:
+                count += 1
+        if valid and count > 0:
+            return count
+
+    wc = _segment_word_count(segment)
+    if wc == 0:
+        return 0
+    win_dur = max(0.0, end - start)
+    if win_dur >= seg_dur - 1e-4:
+        return wc
+    return max(1, int(round(wc * (win_dur / max(seg_dur, 0.01)))))
+
+
+def _max_contiguous_run_seconds(
+    win_indices: list[int],
+    windows: list[AudioWindow],
+    gap_tol: float,
+) -> float:
+    """Return the longest contiguous speech run duration for a cluster."""
+    if not win_indices:
+        return 0.0
+    ordered = sorted(win_indices, key=lambda i: windows[i].start)
+    best = cur = windows[ordered[0]].duration
+    prev_end = windows[ordered[0]].end
+    for i in ordered[1:]:
+        w = windows[i]
+        if w.start - prev_end <= gap_tol:
+            cur += w.duration
+        else:
+            cur = w.duration
+        prev_end = max(prev_end, w.end)
+        if cur > best:
+            best = cur
+    return best
+
+
 def plan_windows(
     segments: list[dict[str, Any]],
     *,
@@ -313,7 +382,14 @@ def plan_windows(
         if dur <= 0.0:
             continue
         if dur <= max_window_seconds:
-            windows.append(AudioWindow(seg_index=idx, start=start, end=end))
+            windows.append(
+                AudioWindow(
+                    seg_index=idx,
+                    start=start,
+                    end=end,
+                    word_count=_window_word_count(seg, start, end, dur),
+                )
+            )
             continue
 
         k = max(2, int(round(dur / max(target_chunk_seconds, 0.5))))
@@ -335,7 +411,14 @@ def plan_windows(
         edges = [start, *splits, end]
         for a, b in zip(edges, edges[1:], strict=False):
             if b > a:
-                windows.append(AudioWindow(seg_index=idx, start=a, end=b))
+                windows.append(
+                    AudioWindow(
+                        seg_index=idx,
+                        start=a,
+                        end=b,
+                        word_count=_window_word_count(seg, a, b, dur),
+                    )
+                )
     return windows
 
 
@@ -480,10 +563,16 @@ def cluster_windows(
     embeddings: np.ndarray,
     *,
     min_embed_seconds: float = DIARIZATION_MIN_EMBED_SECONDS,
+    min_cluster_words: int = DIARIZATION_MIN_CLUSTER_WORDS,
     cluster_threshold: float = DIARIZATION_CLUSTER_THRESHOLD,
     min_cluster_seconds: float = DIARIZATION_MIN_CLUSTER_SECONDS,
+    min_speaker_words: int = DIARIZATION_MIN_SPEAKER_WORDS,
+    min_max_turn_seconds: float = DIARIZATION_MIN_MAX_TURN_SECONDS,
+    contiguous_gap_seconds: float = DIARIZATION_CONTIGUOUS_GAP_SECONDS,
     merge_threshold: float = DIARIZATION_MERGE_THRESHOLD,
     assign_threshold: float = DIARIZATION_ASSIGN_THRESHOLD,
+    nonlocal_assign_threshold: float = DIARIZATION_NONLOCAL_ASSIGN_THRESHOLD,
+    local_window_seconds: float = DIARIZATION_LOCAL_WINDOW_SECONDS,
     neighbor_tolerance_s: float = DIARIZATION_NEIGHBOR_TOLERANCE_SECONDS,
 ) -> list[str | None]:
     """Cluster clean window embeddings and assign short/tiny windows."""
@@ -491,14 +580,20 @@ def cluster_windows(
     if n == 0:
         return []
 
+    has_word_counts = any(w.word_count > 0 for w in windows)
     norms = np.linalg.norm(embeddings, axis=1)
     clean_idx = [
-        i for i, w in enumerate(windows) if w.duration >= min_embed_seconds and norms[i] > 1e-6
+        i
+        for i, w in enumerate(windows)
+        if w.duration >= min_embed_seconds
+        and norms[i] > 1e-6
+        and (not has_word_counts or w.word_count >= min_cluster_words)
     ]
+    clean_set = set(clean_idx)
     short_idx = [
         i
         for i, w in enumerate(windows)
-        if _TINY_WINDOW_SECONDS <= w.duration < min_embed_seconds and norms[i] > 1e-6
+        if i not in clean_set and w.duration >= _TINY_WINDOW_SECONDS and norms[i] > 1e-6
     ]
     if not clean_idx:
         clean_idx = [i for i in range(n) if norms[i] > 1e-6]
@@ -524,12 +619,39 @@ def cluster_windows(
 
     centroids, durations = _compute_centroids(clean_idx, cluster_ids, windows, embeddings)
 
-    # Merge tiny artifact clusters into nearest major cluster when close enough.
-    if min_cluster_seconds > 0.0 and len(centroids) > 1:
-        major_ids = [cid for cid, dur in durations.items() if dur >= min_cluster_seconds]
-        minor_ids = [cid for cid, dur in durations.items() if dur < min_cluster_seconds]
-        if major_ids and minor_ids:
+    cluster_wins: dict[int, list[int]] = {}
+    cluster_words: dict[int, int] = {}
+    for idx in clean_idx:
+        cid = cluster_ids[idx]
+        cluster_wins.setdefault(cid, []).append(idx)
+        cluster_words[cid] = cluster_words.get(cid, 0) + windows[idx].word_count
+
+    # Merge or drop minor/scattered clusters so they cannot survive as phantom speakers.
+    if (
+        min_cluster_seconds > 0.0
+        or min_speaker_words > 0
+        or min_max_turn_seconds > 0.0
+    ) and len(centroids) > 1:
+        major_ids = [
+            cid
+            for cid, dur in durations.items()
+            if dur >= min_cluster_seconds
+            and (not has_word_counts or cluster_words.get(cid, 0) >= min_speaker_words)
+            and (
+                min_max_turn_seconds <= 0.0
+                or _max_contiguous_run_seconds(
+                    cluster_wins[cid], windows, contiguous_gap_seconds
+                )
+                >= min_max_turn_seconds
+            )
+        ]
+        if not major_ids:
+            major_ids = [max(durations.keys(), key=lambda c: durations[c])]
+        major_set = set(major_ids)
+        minor_ids = [cid for cid in durations if cid not in major_set]
+        if minor_ids:
             merge_map: dict[int, int] = {}
+            drop_set: set[int] = set()
             for mcid in minor_ids:
                 c_minor = centroids[mcid]
                 best_major = min(
@@ -539,22 +661,53 @@ def cluster_windows(
                 dist = 1.0 - float(np.dot(c_minor, centroids[best_major]))
                 if dist <= merge_threshold:
                     merge_map[mcid] = best_major
-            if merge_map:
-                for idx in clean_idx:
-                    cid = cluster_ids[idx]
-                    if cid in merge_map:
-                        cluster_ids[idx] = merge_map[cid]
-                centroids, _durations = _compute_centroids(clean_idx, cluster_ids, windows, embeddings)
+                else:
+                    drop_set.add(mcid)
+            for idx in list(clean_idx):
+                cid = cluster_ids[idx]
+                if cid in merge_map:
+                    cluster_ids[idx] = merge_map[cid]
+                elif cid in drop_set:
+                    del cluster_ids[idx]
+            surviving_clean = [idx for idx in clean_idx if idx in cluster_ids]
+            centroids, _durations = _compute_centroids(
+                surviving_clean, cluster_ids, windows, embeddings
+            )
 
-    # Assign short cues by cosine similarity to surviving centroids.
+    # Track surviving cluster intervals for locality-aware short-cue assignment.
+    cluster_times: dict[int, list[tuple[float, float]]] = {}
+    for idx, cid in cluster_ids.items():
+        w = windows[idx]
+        cluster_times.setdefault(cid, []).append((w.start, w.end))
+
+    def _is_local(cid: int, t_start: float, t_end: float) -> bool:
+        for s, e in cluster_times.get(cid, ()):
+            if s <= t_end + local_window_seconds and e >= t_start - local_window_seconds:
+                return True
+        return False
+
+    # Assign short cues by cosine similarity to surviving centroids, requiring
+    # a higher threshold to match speakers not active nearby.
     if short_idx and centroids:
         cids = list(centroids.keys())
         centroid_mat = np.stack([centroids[cid] for cid in cids], axis=0)
         for idx in short_idx:
             sims = centroid_mat @ embeddings[idx]
-            best_pos = int(np.argmax(sims))
-            if float(sims[best_pos]) >= assign_threshold:
-                cluster_ids[idx] = cids[best_pos]
+            w = windows[idx]
+            best_cid: int | None = None
+            best_sim = -2.0
+            for pos, cid in enumerate(cids):
+                sim = float(sims[pos])
+                thr = (
+                    assign_threshold
+                    if _is_local(cid, w.start, w.end)
+                    else nonlocal_assign_threshold
+                )
+                if sim >= thr and sim > best_sim:
+                    best_sim = sim
+                    best_cid = cid
+            if best_cid is not None:
+                cluster_ids[idx] = best_cid
 
     # Canonicalize surviving clusters to S0, S1, ... by total duration descending.
     final_durations: dict[int, float] = {}

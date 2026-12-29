@@ -841,6 +841,43 @@ def _classify_llm_failure(last_error: Exception | None, model: str | None) -> di
     }
 
 
+def _log_diarization_debug_summary(
+    slug: str,
+    episode_id: str,
+    diarization,
+    segments: list[dict],
+) -> None:
+    """Emit the full per-speaker breakdown at DEBUG level for run-log inspection."""
+    if diarization is None or not logger.isEnabledFor(logging.DEBUG):
+        return
+    seg_speakers = diarization.segment_speakers or []
+    cue_counts: dict[str, int] = {}
+    word_counts: dict[str, int] = {}
+    unassigned = 0
+    for idx, spk in enumerate(seg_speakers):
+        if spk is None:
+            unassigned += 1
+            continue
+        cue_counts[spk] = cue_counts.get(spk, 0) + 1
+        text = (segments[idx].get('text') or '') if idx < len(segments) else ''
+        word_counts[spk] = word_counts.get(spk, 0) + len(text.split())
+    cached = bool((diarization.stats or {}).get('cached'))
+    total_segs = len(seg_speakers)
+    lines = [
+        f"[{slug}:{episode_id}] Single-pass diarization speaker summary "
+        f"({len(diarization.speakers)} speakers, {unassigned}/{total_segs} unassigned, "
+        f"cached={cached}):"
+    ]
+    for spk in diarization.speakers:
+        lines.append(
+            f"  {spk.speaker_id}: {_fmt_mmss(spk.total_seconds)} "
+            f"({spk.share * 100:.1f}%, {spk.turn_count} turns, "
+            f"{cue_counts.get(spk.speaker_id, 0)} cues, "
+            f"{word_counts.get(spk.speaker_id, 0)} words)"
+        )
+    logger.debug("\n".join(lines))
+
+
 def _resolve_diarization(
     segments: list[dict],
     *,
@@ -873,11 +910,13 @@ def _resolve_diarization(
                 f"[{slug}:{episode_id}] Single-pass diarization: "
                 f"reused {len(cached.speakers)} cached speakers"
             )
-            return speaker_diarizer.DiarizationSummary(
+            resolved = speaker_diarizer.DiarizationSummary(
                 segment_speakers=cached.segment_speakers,
                 speakers=cached.speakers,
                 stats={**cached.stats, 'cached': True},
             )
+            _log_diarization_debug_summary(slug, episode_id, resolved, segments)
+            return resolved
 
     if not audio_path:
         return None
@@ -922,6 +961,7 @@ def _resolve_diarization(
             f"{st['speaker_count']} speakers in {st['total_seconds']:.2f}s "
             f"(inf={st['inference_seconds']:.2f}s, device={st['device']})"
         )
+        _log_diarization_debug_summary(slug, episode_id, result, segments)
     return result
 
 

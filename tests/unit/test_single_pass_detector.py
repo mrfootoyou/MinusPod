@@ -666,6 +666,59 @@ class TestDetectEpisode:
         diar_mock.assert_called_once()
         db_stale.save_diarization.assert_called_once_with(ctx.slug, ctx.episode_id, saved_payload)
 
+    def test_diarization_logs_speaker_summary_at_debug(self, caplog):
+        import logging
+        from speaker_diarizer import DiarizationSummary, SpeakerStat, segments_fingerprint
+
+        ctx = _make_ctx()
+        speaker_count = single_pass_detector.DIARIZATION_MAX_SUMMARY_SPEAKERS + 2
+        segs = [
+            {'start': float(i * 5), 'end': float(i * 5 + 5), 'text': f'Segment {i} words here.'}
+            for i in range(speaker_count)
+        ] + [{'start': float(speaker_count * 5), 'end': float(speaker_count * 5 + 2), 'text': 'Music.'}]
+        seg_hash = segments_fingerprint(segs)
+        speakers = [
+            SpeakerStat(f'S{i}', 5.0, 1.0 / speaker_count, 1)
+            for i in range(speaker_count)
+        ]
+        seg_speakers = [f'S{i}' for i in range(speaker_count)] + [None]
+        summary = DiarizationSummary(
+            segment_speakers=seg_speakers,
+            speakers=speakers,
+            stats={'speaker_count': speaker_count, 'total_seconds': 1.0, 'inference_seconds': 0.7, 'device': 'cpu'},
+        )
+        stored = summary.to_dict(segments_hash=seg_hash)
+
+        def _make_db(cached_payload):
+            d = MagicMock()
+            d.get_setting.return_value = None
+            d.get_diarization.return_value = cached_payload
+            return d
+
+        with caplog.at_level(logging.DEBUG, logger='podcast.claude'):
+            with patch.object(single_pass_detector.speaker_diarizer, 'diarize_segments', return_value=summary):
+                single_pass_detector._resolve_diarization(
+                    segs, slug=ctx.slug, episode_id=ctx.episode_id, db=_make_db(None),
+                    audio_path='/tmp/orig.mp3', audio_matches_transcript=True,
+                )
+            fresh_msgs = [r.message for r in caplog.records if r.levelno == logging.DEBUG]
+            caplog.clear()
+            single_pass_detector._resolve_diarization(
+                segs, slug=ctx.slug, episode_id=ctx.episode_id, db=_make_db(stored),
+                audio_path=None, audio_matches_transcript=False,
+            )
+            cached_msgs = [r.message for r in caplog.records if r.levelno == logging.DEBUG]
+
+        assert len(fresh_msgs) == 1
+        assert f'Single-pass diarization speaker summary ({speaker_count} speakers, 1/{len(segs)} unassigned, cached=False)' in fresh_msgs[0]
+        assert 'S0: 00:05' in fresh_msgs[0]
+        assert '1 turns, 1 cues, 4 words' in fresh_msgs[0]
+        assert f'S{speaker_count - 1}: 00:05' in fresh_msgs[0]
+
+        assert len(cached_msgs) == 1
+        assert f'Single-pass diarization speaker summary ({speaker_count} speakers, 1/{len(segs)} unassigned, cached=True)' in cached_msgs[0]
+        assert f'S{speaker_count - 1}: 00:05' in cached_msgs[0]
+
 
 class TestSinglePassPipelineIntegration:
     def test_single_pass_mode_bypasses_heuristics_and_cuts_expected_segments(self):
