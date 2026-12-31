@@ -228,7 +228,7 @@ describe('FeedSettingsPanel streaming override', () => {
     expect(screen.getByLabelText('Full process after a stream')).toBeDefined();
   });
 
-  it.each(['skip_detection', 'cue_only', 'passthrough'] as const)('is hidden for %s feeds', async (processingMode) => {
+  it.each(['skip_detection', 'cue_only', 'passthrough', 'single_pass'] as const)('is hidden for %s feeds', async (processingMode) => {
     renderPanel(makeFeed({ processingMode }));
     await screen.findByLabelText('Audio leveling');
     expect(screen.queryByLabelText('Streaming')).toBeNull();

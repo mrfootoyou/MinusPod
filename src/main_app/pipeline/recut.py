@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import passthrough_stream
+import single_pass_detector
 from audio_processor import AudioProcessor
 from database.podcasts import is_youtube_feed
 from cancel import ProcessingCancelled, ProcessingHardTimeout, _check_cancel
@@ -20,7 +21,9 @@ from utils.correction_guard import correction_skip_reason, id_suffix, same_span
 from utils.time import overlap_seconds
 
 from config import (
-    DEFAULT_SEGMENT_OVERRIDE_ACTIONS, PROCESSING_MODE_PASSTHROUGH, count_not_cut,
+    DEFAULT_SEGMENT_OVERRIDE_ACTIONS, PROCESSING_MODE_PASSTHROUGH, PROCESSING_MODE_SINGLE_PASS,
+    count_not_cut,
+    resolve_processing_mode,
     resolve_segment_category_actions_map,
     resolve_transcript_differential,
     resolve_max_ad_duration_override,
@@ -149,6 +152,15 @@ def _split_recut_counts(total_cut, verification_count):
     return total_cut - verification_count, verification_count
 
 
+def _is_single_pass_recut(episode, podcast_row, markers) -> bool:
+    return (
+        (episode or {}).get('processed_mode') == PROCESSING_MODE_SINGLE_PASS
+        or resolve_processing_mode(podcast_row, episode, db=db) == PROCESSING_MODE_SINGLE_PASS
+        or any(m.get('detection_stage') == single_pass_detector.SINGLE_PASS_STAGE
+               for m in markers or ())
+    )
+
+
 def _build_recut_ad_list(slug, episode_id, segments, episode_duration,
                           episode_description, min_cut_confidence,
                           podcast_id=None, segment_actions=None, *, corrections,
@@ -197,6 +209,25 @@ def _build_recut_ad_list(slug, episode_id, segments, episode_duration,
     # Kept markers bypass validation as in pass 1, so a merge cannot fold kept audio into a cut.
     keep_ads, all_ads = keep_rules._partition_keep_ads(
         all_ads, segment_actions, keep_rules._make_differential_evidence(dd_parsed))
+
+    if _is_single_pass_recut(episode, podcast_row, [*all_ads, *keep_ads]):
+        effective_hold = (resolve_hold_for_review(db, podcast_row or slug)
+                          if hold_for_review is None else hold_for_review)
+        ads_to_remove, all_ads_validated = single_pass_detector.filter_single_pass_recut_ads(
+            all_ads,
+            episode_duration=episode_duration,
+            false_positives=false_positive_corrections,
+            confirmed_corrections=fresh_confirmed,
+            min_cut_confidence=min_cut_confidence,
+            hold_for_review=effective_hold,
+            segment_actions=segment_actions,
+        )
+        return (
+            ads_to_remove,
+            sorted([*all_ads_validated, *keep_ads], key=lambda ad: ad['start']),
+            keep_ads,
+            [],
+        )
 
     # Stamp saved cut state before validation re-derives it. A marker already cut
     # in the published audio must not flip to held/review when settings tighten
@@ -569,13 +600,14 @@ def _recut_episode(slug, episode_id, episode_title, podcast_name,
             slug, episode_id, [ad for ad in ads_to_remove if id(ad) not in reject_ids],
             all_ads_with_validation, segment_actions, keep_ads)
 
-        ads_to_remove = cuts._snap_cut_edges_to_words(
-            slug, episode_id, ads_to_remove, all_ads_with_validation,
-            segments, work_path, original_duration,
-            silence_spans=(_stored_silence_spans(slug, episode_id)
-                           if precise_cut_edges else None),
-            drop_db=drop_db,
-            precise_cut_edges=precise_cut_edges)
+        if not _is_single_pass_recut(episode_data, podcast_row, all_ads_with_validation):
+            ads_to_remove = cuts._snap_cut_edges_to_words(
+                slug, episode_id, ads_to_remove, all_ads_with_validation,
+                segments, work_path, original_duration,
+                silence_spans=(_stored_silence_spans(slug, episode_id)
+                               if precise_cut_edges else None),
+                drop_db=drop_db,
+                precise_cut_edges=precise_cut_edges)
 
         audio_logger.info(
             f"[{slug}:{episode_id}] Recut: {len(ads_to_remove)} ad(s) to remove "

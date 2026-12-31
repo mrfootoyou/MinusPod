@@ -29,7 +29,7 @@ from transcriber import common, open_audio_stream
 from transcriber.settings import _max_download_mb
 from config import (ALLOWED_AUDIO_BITRATES, DEFAULT_AUDIO_BITRATE, FFPROBE_TIMEOUT, LANE_STREAM,
                     MIN_CUT_CONFIDENCE, PROCESSING_MODE_CUE_ONLY, PROCESSING_MODE_PASSTHROUGH,
-                    PROCESSING_MODE_SKIP_DETECTION,
+                    PROCESSING_MODE_SINGLE_PASS, PROCESSING_MODE_SKIP_DETECTION,
                     episode_matches_feed_filters, is_keep_like,
                     STREAM_BITRATES, STREAM_CHUNK_SECONDS_DEFAULT,
                     resolve_ad_detection_exclude_start_seconds,
@@ -96,6 +96,7 @@ _INELIGIBLE_MODES = (
     PROCESSING_MODE_PASSTHROUGH,
     PROCESSING_MODE_SKIP_DETECTION,
     PROCESSING_MODE_CUE_ONLY,
+    PROCESSING_MODE_SINGLE_PASS,
 )
 # Real downloads wait for meaningful growth or backoff before rescanning packets from byte 0.
 _PROBE_BACKOFF_MIN_SIZE = 65536
@@ -144,7 +145,7 @@ def stream_eligible(db, podcast, episode, *, relay) -> bool:
             and not _llm_is_disabled(db)
             and streaming_enabled(db, podcast)
             and not is_youtube_feed(podcast)
-            and resolve_processing_mode(podcast, episode) not in _INELIGIBLE_MODES
+            and resolve_processing_mode(podcast, episode, db=db) not in _INELIGIBLE_MODES
             and not (episode is not None and has_upstream_audio(podcast)
                      and episode_matches_feed_filters(episode, podcast)))
 

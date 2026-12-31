@@ -879,3 +879,169 @@ class TestSinglePassPipelineIntegration:
         assert 'single_pass' not in run_stats
         assert run_stats['processed_mode'] == 'sponsorblock'
         assert run_stats['verification_skipped'] is True
+
+
+class TestSinglePassRecutBypass:
+    @staticmethod
+    def _sp_marker(start, end, sponsor, reason, confidence=0.95, **extra):
+        return {
+            'start': start, 'end': end, 'duration': round(end - start, 2),
+            'category': 'sponsor', 'sponsor': sponsor, 'confidence': confidence,
+            'reason': reason, 'detection_stage': single_pass_detector.SINGLE_PASS_STAGE,
+            'pass': 1, 'source': single_pass_detector.SINGLE_PASS_STAGE,
+            'was_cut': True, 'action_applied': 'remove', **extra,
+        }
+
+    @pytest.mark.parametrize(
+        'podcast_row, episode_extra, stage',
+        [
+            ({'id': 42, 'detection_mode': DETECTION_MODE_SINGLE_PASS}, {}, 'single_pass'),
+            ({'id': 42, 'detection_mode': 'blacklist'}, {'processed_mode': 'single_pass'}, 'single_pass'),
+            ({'id': 42, 'detection_mode': 'blacklist'}, {}, 'single_pass'),
+        ],
+    )
+    def test_recut_bypasses_validator_and_preserves_distinct_markers(
+        self, monkeypatch, podcast_row, episode_extra, stage,
+    ):
+        from main_app.pipeline import recut
+
+        markers = [
+            self._sp_marker(54.8, 87.76, 'ADT', 'ADT read', detection_stage=stage),
+            self._sp_marker(87.76, 117.1, 'Mazda', 'Mazda read', detection_stage=stage),
+            self._sp_marker(580.0, 595.0, 'SVS', 'Trailing spot', detection_stage=stage, confidence=0.92),
+        ]
+        episode_row = {'ad_markers_json': json.dumps(markers), **episode_extra}
+        monkeypatch.setattr(processing.db, 'get_episode', lambda s, e: episode_row)
+        monkeypatch.setattr(processing.db, 'get_podcast_by_slug', lambda s: podcast_row)
+        monkeypatch.setattr(processing.db, 'get_podcast_row', lambda s: podcast_row)
+        monkeypatch.setattr(processing.db, 'get_episode_corrections', lambda pid, eid: [])
+        monkeypatch.setattr(
+            processing.db, 'resolve_segment_actions',
+            lambda s, **kw: {'sponsor': 'remove', 'self_promo': 'remove'},
+        )
+
+        with patch.object(detect, '_build_validator') as build_validator:
+            ads_to_remove, all_ads, keep_ads, rejects = recut._build_recut_ad_list(
+                'slug', 'ep', [], 600.0, '', 0.80,
+                corrections=([], []), episode_row=episode_row, podcast_row=podcast_row,
+            )
+
+        build_validator.assert_not_called()
+        assert keep_ads == []
+        assert rejects == []
+        assert len(all_ads) == 3
+        assert len(ads_to_remove) == 3
+        assert all(not a.get('merged_distinct_ads') for a in all_ads)
+        assert [(a['start'], a['end'], a['sponsor'], a['confidence']) for a in all_ads] == [
+            (54.8, 87.76, 'ADT', 0.95),
+            (87.76, 117.1, 'Mazda', 0.95),
+            (580.0, 595.0, 'SVS', 0.92),  # not extended to 600.0
+        ]
+
+    def test_filter_single_pass_recut_ads_handles_user_overrides_and_holds(self):
+        markers = [
+            self._sp_marker(54.8, 87.76, 'ADT', 'ADT read'),
+            self._sp_marker(87.76, 117.1, 'Mazda', 'Mazda read'),
+            self._sp_marker(
+                150.0, 180.0, None, 'Held confirm', category='self_promo',
+                confidence=0.75, was_cut=False, held_for_review=True, hold_reason='low_confidence',
+            ),
+            self._sp_marker(
+                200.0, 240.0, 'Trimmed', 'Trimmed confirm',
+                confidence=0.75, was_cut=False, held_for_review=True, hold_reason='low_confidence',
+            ),
+            self._sp_marker(
+                260.0, 290.0, None, 'Stays held', category='self_promo',
+                confidence=0.70, was_cut=False, held_for_review=True, hold_reason='low_confidence',
+            ),
+            {'start': 300.0, 'end': 330.0, 'category': 'sponsor', 'sponsor': 'Manual',
+             'confidence': 1.0, 'reason': 'Manual add', 'detection_stage': 'manual', 'was_cut': False},
+            self._sp_marker(350.0, 380.0, 'FlippedHi', 'Was keep', confidence=0.90, was_cut=False),
+            self._sp_marker(400.0, 430.0, 'FlippedLo', 'Was keep low', confidence=0.70, was_cut=False),
+        ]
+        confirmed = [
+            {'start': 150.0, 'end': 180.0},
+            {'start': 200.0, 'end': 240.0, 'confirmed_span': {'start': 210.0, 'end': 230.0}},
+        ]
+        to_remove, all_ads = single_pass_detector.filter_single_pass_recut_ads(
+            markers,
+            episode_duration=600.0,
+            false_positives=[{'start': 54.8, 'end': 87.76}],
+            confirmed_corrections=confirmed,
+            min_cut_confidence=0.80,
+            hold_for_review=True,
+            segment_actions={'sponsor': 'remove', 'self_promo': 'remove'},
+        )
+
+        by_sponsor = {(a.get('sponsor') or a.get('reason')): a for a in all_ads}
+        assert by_sponsor['ADT']['validation']['decision'] == 'REJECT'
+        assert by_sponsor['ADT']['was_cut'] is False
+        assert by_sponsor['Mazda']['validation_decision'] == 'accept'
+        assert by_sponsor['Held confirm']['validation']['user_confirmed'] is True
+        assert (by_sponsor['Trimmed']['start'], by_sponsor['Trimmed']['end']) == (210.0, 230.0)
+        assert by_sponsor['Stays held']['held_for_review'] is True
+        assert by_sponsor['Stays held']['validation']['decision'] == 'REVIEW'
+        assert by_sponsor['Manual']['validation_decision'] == 'accept'
+        assert by_sponsor['FlippedHi']['validation_decision'] == 'accept'
+        assert by_sponsor['FlippedLo']['held_for_review'] is True
+        assert by_sponsor['FlippedLo']['validation']['decision'] == 'REVIEW'
+        assert [(a['start'], a['end']) for a in to_remove] == [
+            (87.76, 117.1), (150.0, 180.0), (210.0, 230.0), (300.0, 330.0), (350.0, 380.0),
+        ]
+
+    def test_recut_episode_skips_word_snap_for_single_pass(self, tmp_path, monkeypatch):
+        import time
+        from main_app.pipeline import common, finalize, publish, recut
+
+        original = tmp_path / 'original.mp3'
+        original.write_bytes(b'x')
+        podcast_row = {'id': 42, 'slug': 'sp-feed', 'detection_mode': DETECTION_MODE_SINGLE_PASS}
+        ep_row = {
+            'id': 'ep-1', 'podcast_id': 42, 'processed_mode': 'single_pass',
+            'processed_version': 1, 'has_transcript': 1,
+            'ad_markers_json': json.dumps([
+                self._sp_marker(54.8, 87.76, 'ADT', 'ADT read'),
+                self._sp_marker(87.76, 117.1, 'Mazda', 'Mazda read'),
+            ]),
+        }
+        monkeypatch.setattr(recut, 'db', MagicMock(
+            get_episode=MagicMock(return_value=ep_row),
+            get_podcast_by_slug=MagicMock(return_value=podcast_row),
+            get_podcast_row=MagicMock(return_value=podcast_row),
+            get_original_segments=MagicMock(return_value=[{'start': 0.0, 'end': 120.0, 'text': 'hi'}]),
+            get_episode_corrections=MagicMock(return_value=[]),
+            resolve_segment_actions=MagicMock(return_value={'sponsor': 'remove'}),
+            get_setting=MagicMock(return_value=None),
+            get_setting_bool=MagicMock(return_value=False),
+            get_setting_float=MagicMock(return_value=0.0),
+        ))
+        monkeypatch.setattr(common, 'resolve_output_settings', lambda s, p: ({}, False))
+        monkeypatch.setattr(common, 'get_min_cut_confidence', lambda: 0.80)
+        monkeypatch.setattr(common, '_copy_retained_original_to_temp', lambda p: str(tmp_path / 'w.mp3'))
+        monkeypatch.setattr(common, '_require_publication_owner', lambda s, e: None)
+        monkeypatch.setattr(common, '_publish_status', lambda *a, **k: None)
+        monkeypatch.setattr(detect, '_load_user_corrections', lambda *a, **k: ([], []))
+        monkeypatch.setattr(recut, 'resolve_hold_for_review', lambda *a, **k: True)
+        monkeypatch.setattr(recut, 'resolve_ad_detection_exclude_start_seconds', lambda *a, **k: 0.0)
+        monkeypatch.setattr(recut, 'resolve_edge_crossfade_s', lambda *a, **k: 0.0)
+        monkeypatch.setattr(recut, 'resolve_cut_edge_pause_drop_db', lambda *a, **k: None)
+
+        with (patch.object(recut.storage, 'get_original_path', return_value=original),
+              patch.object(recut.storage, 'save_combined_ads'),
+              patch.object(recut.storage, 'get_applied_cuts', return_value=[]),
+              patch.object(recut.storage, 'get_episode_path', return_value=tmp_path / 'out.mp3'),
+              patch.object(recut, 'AudioProcessor') as ap_cls,
+              patch.object(recut.shutil, 'move'),
+              patch.object(publish, '_generate_assets'),
+              patch.object(finalize, '_finalize_episode'),
+              patch.object(cuts, '_snap_cut_edges_to_words') as snap_mock):
+            proc = ap_cls.return_value
+            proc.get_audio_duration.return_value = 600.0
+            proc.process_episode.return_value = (str(tmp_path / 'cut.mp3'), [])
+            ok = recut._recut_episode(
+                'sp-feed', 'ep-1', 'Title', 'Show', '', time.time(),
+                podcast_row=podcast_row, precise_cut_edges=True,
+            )
+
+        assert ok is True
+        snap_mock.assert_not_called()

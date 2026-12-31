@@ -840,6 +840,8 @@ def test_a_published_preview_file_is_not_served_by_the_decision():
     ({'stream_jit_enabled': 'true'}, None, None),
     ({'stream_jit_enabled': 'true'}, {'feed_type': 'subscribed', 'skip_ad_detection': 1}, None),
     ({'stream_jit_enabled': 'true'}, {'feed_type': 'subscribed', 'detection_mode': 'cue_only'}, None),
+    ({'stream_jit_enabled': 'true'}, {'feed_type': 'subscribed', 'detection_mode': 'single_pass'}, None),
+    ({'stream_jit_enabled': 'true', 'default_processing_mode': 'single_pass'}, {'feed_type': 'subscribed'}, None),
     ({'stream_jit_enabled': 'true', 'llm_provider': 'none'}, {'feed_type': 'subscribed'}, None),
 ])
 def test_stream_eligible_rejects_missing_podcast_ineligible_modes_and_disabled_llm(settings, podcast, episode):

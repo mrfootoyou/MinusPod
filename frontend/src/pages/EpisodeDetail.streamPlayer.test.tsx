@@ -180,4 +180,10 @@ describe('EpisodeDetail streamed preview', () => {
     expect(await screen.findByText('Processing failed')).toBeDefined();
     expect(screen.getByText('transcription failed')).toBeDefined();
   });
+
+  it('hides the stream player for single_pass feeds', async () => {
+    renderPage(streamRun('streaming'), {}, { processingMode: 'single_pass' });
+    await screen.findByText('Test Episode');
+    expect(screen.queryByTestId('stream-player')).toBeNull();
+  });
 });

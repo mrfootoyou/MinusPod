@@ -553,6 +553,7 @@ function EpisodeDetail() {
     && streamMode !== 'passthrough'
     && streamMode !== 'skip_detection'
     && streamMode !== 'cue_only'
+    && streamMode !== 'single_pass'
     && !episode.passthroughEnabled
     && !episodeFiltered;
   const streamPlayerEnabled = streamEligible

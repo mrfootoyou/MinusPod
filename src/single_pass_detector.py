@@ -18,6 +18,7 @@ from ad_detector.prompts import AD_SCHEMA_TEXT_MAX_CHARS, log_assembled_system_p
 from config import (
     CORRECTION_MATCH_MIN_COVERAGE,
     DEFAULT_SEGMENT_ACTION,
+    DESCRIPTION_CHAPTER_STAGE,
     DIARIZATION_MAX_SUMMARY_SPEAKERS,
     DIARIZATION_REANCHOR_INTERVAL,
     ModelNotConfiguredError,
@@ -46,7 +47,14 @@ from sponsor_service import prompt_sponsor_name
 from utils.constants import SPONSOR_MAX_NAME_CHARS
 from utils.http import redact_log_text
 from utils.llm_call import call_llm_for_window
-from utils.markers import finite_number, overlap_ratio
+from utils.markers import (
+    covering_confirm,
+    finite_number,
+    is_auto_closed,
+    overlap_ratio,
+    recut_hold_stands,
+    stored_hold_reason,
+)
 from utils.prompt import (
     finalize_prompt,
     format_prompt_code_block,
@@ -731,6 +739,175 @@ def parse_and_resolve_segments(
     return resolved
 
 
+def _cut_action(action: str | None) -> str:
+    return action if action in ('remove', 'beep') else DEFAULT_SEGMENT_ACTION
+
+
+def _valid_spans(spans: list[dict] | None) -> list[tuple[float, float]]:
+    return [
+        (float(s['start']), float(s['end']))
+        for s in (spans or ())
+        if finite_number(s.get('start')) is not None
+        and finite_number(s.get('end')) is not None
+        and float(s['end']) > float(s['start'])
+    ]
+
+
+def _overlaps_fp(start: float, end: float, fp_spans: list[tuple[float, float]]) -> bool:
+    return any(
+        overlap_ratio(fs, fe, start, end) >= CORRECTION_MATCH_MIN_COVERAGE
+        for fs, fe in fp_spans
+    )
+
+
+def _clamp_bounds(start: float, end: float, episode_duration: float) -> tuple[float, float] | None:
+    lo = max(0.0, float(start))
+    hi = min(float(end), float(episode_duration)) if episode_duration and episode_duration > 0 else float(end)
+    return (lo, hi) if hi > lo else None
+
+
+def _apply_confirmed_span(ad: dict, confirmed: dict, episode_duration: float) -> tuple[bool, dict | None]:
+    span = confirmed.get('confirmed_span')
+    if not isinstance(span, dict):
+        return True, None
+    c_start = finite_number(span.get('start'))
+    c_end = finite_number(span.get('end'))
+    if c_start is None or c_end is None:
+        return True, None
+    clamped = _clamp_bounds(c_start, c_end, episode_duration)
+    if clamped is None or ad['start'] >= clamped[1] or ad['end'] <= clamped[0]:
+        return False, None
+    ad['start'] = max(ad['start'], clamped[0])
+    ad['end'] = min(ad['end'], clamped[1])
+    ad['duration'] = round(ad['end'] - ad['start'], 2)
+    return True, dict(span)
+
+
+def _mark_recut_accepted(ad: dict, action: str, validation: dict | None = None) -> None:
+    for key in ('held_for_review', 'hold_reason', 'closed_hold_reason', 'rejection_reason'):
+        ad.pop(key, None)
+    ad['action_applied'] = _cut_action(action)
+    ad['validation_decision'] = 'accept'
+    if validation is not None:
+        ad['validation'] = validation
+    elif isinstance(ad.get('validation'), dict):
+        ad['validation'] = {**ad['validation'], 'decision': 'ACCEPT'}
+
+
+def _mark_recut_rejected(ad: dict) -> None:
+    ad['was_cut'] = False
+    for key in ('held_for_review', 'hold_reason', 'closed_hold_reason'):
+        ad.pop(key, None)
+    ad['validation_decision'] = 'rejected'
+    ad['rejection_reason'] = 'user_false_positive'
+    ad['validation'] = {
+        'decision': 'REJECT',
+        'adjusted_confidence': 0.0,
+        'original_confidence': ad.get('confidence', 1.0),
+        'flags': ['INFO: User marked as false positive'],
+        'corrections': [],
+    }
+
+
+def _mark_recut_review(ad: dict, hold_reason: str | None) -> None:
+    ad['was_cut'] = False
+    ad['validation_decision'] = 'review'
+    if hold_reason:
+        ad['held_for_review'] = True
+        ad['hold_reason'] = hold_reason
+    else:
+        ad.pop('held_for_review', None)
+        ad.pop('hold_reason', None)
+    prev_val = ad.get('validation') if isinstance(ad.get('validation'), dict) else {}
+    ad['validation'] = {**prev_val, 'decision': 'REVIEW'}
+
+
+def _classify_recut_ad(
+    ad: dict,
+    action: str,
+    *,
+    episode_duration: float,
+    fp_spans: list[tuple[float, float]],
+    confirmed_corrections: list[dict] | None,
+    min_cut_confidence: float,
+    hold_for_review: bool,
+) -> bool:
+    """Mutate ``ad`` with its recut decision; return True when it should be cut."""
+    if ad.get('detection_stage') == DESCRIPTION_CHAPTER_STAGE:
+        _mark_recut_accepted(ad, action, {'decision': 'ACCEPT', 'adjusted_confidence': 1.0, 'flags': []})
+        return True
+
+    if _overlaps_fp(ad['start'], ad['end'], fp_spans):
+        _mark_recut_rejected(ad)
+        return False
+
+    confirmed = covering_confirm(ad['start'], ad['end'], confirmed_corrections)
+    if confirmed is not None:
+        applicable, confirmed_span = _apply_confirmed_span(ad, confirmed, episode_duration)
+        if applicable:
+            validation = {
+                'decision': 'ACCEPT',
+                'user_confirmed': True,
+                'adjusted_confidence': 1.0,
+                'original_confidence': ad.get('confidence'),
+                'flags': ['INFO: User confirmed as ad'],
+                'corrections': [],
+            }
+            if confirmed_span is not None:
+                validation['confirmed_span'] = confirmed_span
+            _mark_recut_accepted(ad, action, validation)
+            return True
+
+    if recut_hold_stands(ad, confirmed_corrections) or is_auto_closed(ad):
+        _mark_recut_review(ad, stored_hold_reason(ad) or 'low_confidence')
+        return False
+
+    if ad.get('was_cut') or ad.get('detection_stage') == 'manual' or ad.get('source') == 'manual':
+        _mark_recut_accepted(ad, action)
+        return True
+
+    if round(float(ad.get('confidence') or 0.0), 3) < min_cut_confidence:
+        _mark_recut_review(ad, 'low_confidence' if hold_for_review else None)
+        return False
+
+    _mark_recut_accepted(ad, action)
+    return True
+
+
+def _classify_candidate_ad(
+    ad: dict,
+    action: str,
+    *,
+    fp_spans: list[tuple[float, float]],
+    min_cut_confidence: float,
+    hold_for_review: bool,
+) -> bool:
+    """Mutate ``ad`` with its initial single-pass decision; return True when it should be cut."""
+    if is_keep_like(action):
+        ad['action_applied'] = action
+        ad['was_cut'] = False
+        ad['validation_decision'] = 'keep'
+        return False
+
+    if _overlaps_fp(float(ad['start']), float(ad['end']), fp_spans):
+        ad['was_cut'] = False
+        ad['validation_decision'] = 'rejected'
+        ad['rejection_reason'] = 'user_false_positive'
+        return False
+
+    if round(float(ad.get('confidence') or 0.0), 3) < min_cut_confidence:
+        ad['was_cut'] = False
+        ad['validation_decision'] = 'review'
+        if hold_for_review:
+            ad['held_for_review'] = True
+            ad['hold_reason'] = 'low_confidence'
+        return False
+
+    ad['action_applied'] = _cut_action(action)
+    ad['validation_decision'] = 'accept'
+    return True
+
+
 def filter_single_pass_candidates(
     candidate_ads: list[dict],
     false_positives: list[dict] | None,
@@ -742,52 +919,64 @@ def filter_single_pass_candidates(
 
     Returns ``(ads_to_remove, all_ads_with_validation)``.
     """
-    fp_list = [
-        fp for fp in (false_positives or ())
-        if finite_number(fp.get('start')) is not None
-        and finite_number(fp.get('end')) is not None
-        and float(fp['end']) > float(fp['start'])
-    ]
+    fp_spans = _valid_spans(false_positives)
     ads_to_remove: list[dict] = []
     all_ads: list[dict] = []
 
     for ad in candidate_ads:
-        action = effective_resolved_action(ad, segment_actions)
-        if action is None:
-            action = DEFAULT_SEGMENT_ACTION
-        if is_keep_like(action):
-            ad['action_applied'] = action
-            ad['was_cut'] = False
-            ad['validation_decision'] = 'keep'
-            all_ads.append(ad)
-            continue
+        action = effective_resolved_action(ad, segment_actions) or DEFAULT_SEGMENT_ACTION
+        if _classify_candidate_ad(
+            ad,
+            action,
+            fp_spans=fp_spans,
+            min_cut_confidence=min_cut_confidence,
+            hold_for_review=hold_for_review,
+        ):
+            ads_to_remove.append(ad)
+        all_ads.append(ad)
 
-        start, end = float(ad['start']), float(ad['end'])
-        overlaps_fp = any(
-            overlap_ratio(float(fp['start']), float(fp['end']), start, end)
-            >= CORRECTION_MATCH_MIN_COVERAGE
-            for fp in fp_list
-        )
-        if overlaps_fp:
-            ad['was_cut'] = False
-            ad['validation_decision'] = 'rejected'
-            ad['rejection_reason'] = 'user_false_positive'
-            all_ads.append(ad)
-            continue
+    ads_to_remove.sort(key=lambda a: (a['start'], a['end']))
+    all_ads.sort(key=lambda a: (a['start'], a['end']))
+    return ads_to_remove, all_ads
 
-        conf = round(float(ad.get('confidence') or 0.0), 3)
-        if conf < min_cut_confidence:
-            ad['was_cut'] = False
-            ad['validation_decision'] = 'review'
-            if hold_for_review:
-                ad['held_for_review'] = True
-                ad['hold_reason'] = 'low_confidence'
-            all_ads.append(ad)
-            continue
 
-        ad['action_applied'] = action if action in ('remove', 'beep') else DEFAULT_SEGMENT_ACTION
-        ad['validation_decision'] = 'accept'
-        ads_to_remove.append(ad)
+def filter_single_pass_recut_ads(
+    candidate_ads: list[dict],
+    *,
+    episode_duration: float,
+    false_positives: list[dict] | None,
+    confirmed_corrections: list[dict] | None,
+    min_cut_confidence: float,
+    hold_for_review: bool,
+    segment_actions: dict[str, str] | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """Deterministically apply user overrides, holds, and category actions on a single-pass recut.
+
+    Never merges markers, rewrites confidence via heuristics, or extends boundaries.
+    Returns ``(ads_to_remove, all_ads_with_validation)``.
+    """
+    fp_spans = _valid_spans(false_positives)
+    ads_to_remove: list[dict] = []
+    all_ads: list[dict] = []
+
+    for raw_ad in candidate_ads:
+        ad = raw_ad.copy()
+        bounds = _clamp_bounds(ad['start'], ad['end'], episode_duration)
+        if bounds is None:
+            continue
+        ad['start'], ad['end'] = bounds
+
+        action = effective_resolved_action(ad, segment_actions) or DEFAULT_SEGMENT_ACTION
+        if _classify_recut_ad(
+            ad,
+            action,
+            episode_duration=episode_duration,
+            fp_spans=fp_spans,
+            confirmed_corrections=confirmed_corrections,
+            min_cut_confidence=min_cut_confidence,
+            hold_for_review=hold_for_review,
+        ):
+            ads_to_remove.append(ad)
         all_ads.append(ad)
 
     ads_to_remove.sort(key=lambda a: (a['start'], a['end']))
