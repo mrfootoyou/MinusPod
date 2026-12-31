@@ -753,7 +753,10 @@ class TestSinglePassPipelineIntegration:
             hold_share = stack.enter_context(patch.object(cuts, '_hold_high_cut_share', side_effect=lambda ads, *a, **k: ads))
             clamp = stack.enter_context(patch.object(detect, '_clamp_short_asks', side_effect=lambda ads, *a, **k: ads))
             cap_ends = stack.enter_context(patch.object(cuts, '_cap_slot_ends_at_resumed_speech'))
-            snap_words = stack.enter_context(patch.object(cuts, '_snap_cut_edges_to_words'))
+            snap_words = stack.enter_context(patch.object(
+                cuts, '_snap_cut_edges_to_words',
+                side_effect=lambda _s, _e, ads, *a, **k: ads,
+            ))
             anchor_cues = stack.enter_context(patch.object(cuts, '_anchor_cue_blocks'))
             stack.enter_context(patch.object(
                 processing, 'resolve_ad_detection_exclude_start_seconds', return_value=0.0
@@ -776,7 +779,8 @@ class TestSinglePassPipelineIntegration:
         hold_share.assert_not_called()
         clamp.assert_not_called()
         cap_ends.assert_not_called()
-        snap_words.assert_not_called()
+        snap_words.assert_called_once()
+        assert 'precise_cut_edges' in snap_words.call_args.kwargs
         anchor_cues.assert_not_called()
         assert m['verify'].call_args.kwargs['skip_verification'] is True
 
@@ -989,7 +993,7 @@ class TestSinglePassRecutBypass:
             (87.76, 117.1), (150.0, 180.0), (210.0, 230.0), (300.0, 330.0), (350.0, 380.0),
         ]
 
-    def test_recut_episode_skips_word_snap_for_single_pass(self, tmp_path, monkeypatch):
+    def test_recut_episode_runs_word_snap_for_single_pass(self, tmp_path, monkeypatch):
         import time
         from main_app.pipeline import common, finalize, publish, recut
 
@@ -1034,7 +1038,8 @@ class TestSinglePassRecutBypass:
               patch.object(recut.shutil, 'move'),
               patch.object(publish, '_generate_assets'),
               patch.object(finalize, '_finalize_episode'),
-              patch.object(cuts, '_snap_cut_edges_to_words') as snap_mock):
+              patch.object(cuts, '_snap_cut_edges_to_words',
+                           side_effect=lambda _s, _e, ads, *a, **k: ads) as snap_mock):
             proc = ap_cls.return_value
             proc.get_audio_duration.return_value = 600.0
             proc.process_episode.return_value = (str(tmp_path / 'cut.mp3'), [])
@@ -1044,4 +1049,5 @@ class TestSinglePassRecutBypass:
             )
 
         assert ok is True
-        snap_mock.assert_not_called()
+        snap_mock.assert_called_once()
+        assert snap_mock.call_args.kwargs['precise_cut_edges'] is True

@@ -1158,6 +1158,8 @@ def process_episode(slug: str, episode_id: str, episode_url: str,
                     segments, audio_analysis_result, podcast_name=podcast_name
                 )
 
+            # Community timestamps are authoritative; classic and single-pass cuts snap outer edges.
+            if not sponsorblock_only:
                 # precise_cut_edges: no edge lands inside a word (sentence or word boundary, then the pause).
                 ads_to_remove = cuts._snap_cut_edges_to_words(
                     slug, episode_id, ads_to_remove, all_ads_with_validation,

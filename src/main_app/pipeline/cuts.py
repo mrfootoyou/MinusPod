@@ -28,7 +28,7 @@ from ad_detector.cue_boundary_snap import MIN_CUE_CONFIDENCE_FOR_SNAP
 from utils.transcript_edges import TranscriptIndex, dai_slot_resume
 
 from config import (
-    MIN_AD_DURATION, MIN_AD_DURATION_FOR_REMOVAL,
+    MERGE_GAP_SECONDS, MIN_AD_DURATION, MIN_AD_DURATION_FOR_REMOVAL,
     CORRECTION_MATCH_MIN_COVERAGE,
     is_known_ad, is_pending_review, resolve_feed_cue_settings, resolve_silence_snap_tunables,
     TERMINAL_SNAP_WINDOW_SECONDS,
@@ -514,6 +514,82 @@ def _snap_completed_cut_tails_to_splice(
     return snapped
 
 
+def _internal_cut_seams(ads_to_remove, masters):
+    """Map cut index -> internal edge names to skip so only outer block edges snap."""
+    if len(ads_to_remove) < 2:
+        return {}
+    cut_master_ids = {
+        id(m) for ad in ads_to_remove if (m := _find_master(masters, ad)) is not None
+    }
+    non_cut_spans = [
+        (m['start'], m['end']) for m in masters
+        if id(m) not in cut_master_ids and m.get('start') is not None and m.get('end') is not None
+    ]
+
+    def _is_beep(ad):
+        return bool(ad.get('beep')) or ad.get('action_applied') == 'beep'
+
+    def _confirmed(ad):
+        return bool((ad.get('validation') or {}).get('user_confirmed'))
+
+    skip_by_idx = {}
+
+    def _record_block(members):
+        if len(members) <= 1:
+            return
+        block_start = min(a['start'] for _, a in members)
+        block_end = max(a['end'] for _, a in members)
+        for idx, a in members:
+            edges = set()
+            if a['start'] > block_start:
+                edges.add('start')
+            if a['end'] < block_end:
+                edges.add('end')
+            if edges:
+                skip_by_idx[idx] = edges
+
+    members = []
+    block_end = 0.0
+    block_beep = False
+    block_end_confirmed = False
+    block_end_precise = False
+    for idx, ad in sorted(enumerate(ads_to_remove), key=lambda pair: (pair[1]['start'], pair[1]['end'])):
+        ad_beep = _is_beep(ad)
+        ad_confirmed = _confirmed(ad)
+        ad_precise_start = precise_edge(ad, 'start')
+        ad_precise_end = precise_edge(ad, 'end')
+        if members:
+            gap = ad['start'] - block_end
+            barrier = gap > 0 and any(
+                s < ad['start'] and e > block_end for s, e in non_cut_spans
+            )
+            joins = (
+                gap < MERGE_GAP_SECONDS
+                and ad_beep == block_beep
+                and (gap <= 0 or (
+                    not barrier
+                    and not (block_end_confirmed or ad_confirmed or block_end_precise or ad_precise_start)
+                ))
+            )
+        else:
+            joins = False
+        if joins:
+            members.append((idx, ad))
+            if ad['end'] > block_end:
+                block_end = ad['end']
+                block_end_confirmed = ad_confirmed
+                block_end_precise = ad_precise_end
+        else:
+            _record_block(members)
+            members = [(idx, ad)]
+            block_end = ad['end']
+            block_beep = ad_beep
+            block_end_confirmed = ad_confirmed
+            block_end_precise = ad_precise_end
+    _record_block(members)
+    return skip_by_idx
+
+
 def _snap_cut_edges_to_words(slug, episode_id, ads_to_remove, all_ads_with_validation,
                              segments, audio_path, duration=None, energy_reader=None,
                              silence_spans=None, silence_tunables=None, drop_db=None, *,
@@ -532,14 +608,30 @@ def _snap_cut_edges_to_words(slug, episode_id, ads_to_remove, all_ads_with_valid
     tunables = (silence_tunables if silence_tunables is not None
                 else resolve_silence_snap_tunables(db))
     masters = all_ads_with_validation or []
+    skip_by_index = _internal_cut_seams(ads_to_remove, masters)
     pool = [*masters, *ads_to_remove]
     result, changed = [], False
     for index, ad in enumerate(ads_to_remove):
+        skip = skip_by_index.get(index, ())
+        if 'start' in skip and 'end' in skip:
+            master = _find_master(masters, ad) if masters else None
+            if 'edge_pause_s' in ad or (master is not None and 'edge_pause_s' in master):
+                updated = {k: v for k, v in ad.items() if k != 'edge_pause_s'}
+                if master is not None and 'edge_pause_s' in master:
+                    master.pop('edge_pause_s', None)
+                    changed = True
+                pool[len(masters) + index] = updated
+                result.append(updated)
+            else:
+                result.append(ad)
+            continue
         updated = {k: v for k, v in ad.items() if k not in ('edge_snap', 'edge_pause_s')}
+        snap_kwargs = {'skip_edges': skip} if skip else {}
         snap_ad_boundaries_to_silence(
             [updated], silence_spans or [], tunables['max_distance_seconds'],
             tunables['min_duration_seconds'], word_segments=segments, energy_reader=reader,
-            neighbours=[m for m in pool if m is not ad], duration=duration, drop_db=drop_db)
+            neighbours=[m for m in pool if m is not ad], duration=duration, drop_db=drop_db,
+            **snap_kwargs)
         if 'edge_snap' not in updated:
             result.append(ad)
             continue

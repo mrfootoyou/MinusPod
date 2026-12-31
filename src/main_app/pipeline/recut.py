@@ -600,14 +600,13 @@ def _recut_episode(slug, episode_id, episode_title, podcast_name,
             slug, episode_id, [ad for ad in ads_to_remove if id(ad) not in reject_ids],
             all_ads_with_validation, segment_actions, keep_ads)
 
-        if not _is_single_pass_recut(episode_data, podcast_row, all_ads_with_validation):
-            ads_to_remove = cuts._snap_cut_edges_to_words(
-                slug, episode_id, ads_to_remove, all_ads_with_validation,
-                segments, work_path, original_duration,
-                silence_spans=(_stored_silence_spans(slug, episode_id)
-                               if precise_cut_edges else None),
-                drop_db=drop_db,
-                precise_cut_edges=precise_cut_edges)
+        ads_to_remove = cuts._snap_cut_edges_to_words(
+            slug, episode_id, ads_to_remove, all_ads_with_validation,
+            segments, work_path, original_duration,
+            silence_spans=(_stored_silence_spans(slug, episode_id)
+                           if precise_cut_edges else None),
+            drop_db=drop_db,
+            precise_cut_edges=precise_cut_edges)
 
         audio_logger.info(
             f"[{slug}:{episode_id}] Recut: {len(ads_to_remove)} ad(s) to remove "

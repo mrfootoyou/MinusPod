@@ -92,6 +92,7 @@ def snap_ad_boundaries_to_silence(
     neighbours: list[dict] | None = None,
     duration: float | None = None,
     drop_db: float | None = None,
+    skip_edges: set[str] | frozenset[str] | tuple[str, ...] = (),
 ) -> None:
     """Mutate ads in place, snapping each start/end to a nearby silence midpoint.
 
@@ -111,7 +112,8 @@ def snap_ad_boundaries_to_silence(
     if word_segments is not None:
         _snap_to_word_gaps(ads, silence_spans, max_distance_s, min_silence_s, word_segments,
                            energy_reader, neighbours, duration,
-                           SPEECH_DROP_DB if drop_db is None else drop_db)
+                           SPEECH_DROP_DB if drop_db is None else drop_db,
+                           skip_edges=skip_edges)
         return
     if not ads or not silence_spans:
         return
@@ -553,7 +555,8 @@ def _neighbour_limits(ad: dict, others: list[dict]) -> tuple[float | None, float
 
 
 def _snap_to_word_gaps(ads, silence_spans, max_distance_s, min_silence_s, word_segments,
-                       energy_reader, neighbours, duration, drop_db=SPEECH_DROP_DB) -> None:
+                       energy_reader, neighbours, duration, drop_db=SPEECH_DROP_DB,
+                       skip_edges=()) -> None:
     """Word-gap mode of snap_ad_boundaries_to_silence; records edge_snap and edge_pause_s.
     A cut never shrinks below min(its length, the floor) nor crosses or nears a neighbouring marker."""
     words = _flatten_words(word_segments)
@@ -572,7 +575,7 @@ def _snap_to_word_gaps(ads, silence_spans, max_distance_s, min_silence_s, word_s
         result = {'start': start, 'end': end}
         record, pauses = {}, {}
         for side, edge in (('start', start), ('end', end)):
-            if _word_snap_skip(ad, side, edge, duration):
+            if side in skip_edges or _word_snap_skip(ad, side, edge, duration):
                 continue
             new, pause, acoustic, mode = _place_word_edge(
                 edge, side, words, spans=silence_spans, energy_reader=energy_reader,
